@@ -1,0 +1,444 @@
+import React, { useState } from 'react';
+import {
+  Send,
+  AlertTriangle,
+  Copy,
+  Check,
+  FileText,
+  NotebookPen,
+  Plus,
+  Compass,
+  PenLine,
+  ListChecks,
+  Calculator,
+  Presentation,
+  MessageSquarePlus,
+} from 'lucide-react';
+import { apiFetch } from '../../lib/api';
+import { useAuth } from '../../contexts/AuthContext';
+import { SoulAppLogo } from '../common/SoulAppLogo';
+
+type AiMode = 'chat' | 'write' | 'summarize' | 'formula' | 'slides' | 'email';
+
+const MODES: Array<{ id: AiMode; label: string; shortLabel: string; placeholder: string; sample: string }> = [
+  {
+    id: 'chat',
+    label: 'Auto Assistant',
+    shortLabel: 'Auto',
+    placeholder: 'Message SOUL AI...',
+    sample: 'Suggest a 4-step sprint plan for launching SOUL Workspace across a 20-person team.',
+  },
+  {
+    id: 'write',
+    label: 'Document Writing',
+    shortLabel: 'Draft',
+    placeholder: 'Describe the section, memo, or brief you want drafted...',
+    sample: 'Draft an executive project kickoff memo covering milestones, owners, and risk mitigation.',
+  },
+  {
+    id: 'summarize',
+    label: 'Summarizer',
+    shortLabel: 'Summarize',
+    placeholder: 'Paste text or notes to condense into executive bullets...',
+    sample: 'Summarize the loaded workspace context into 5 executive takeaways and next action items.',
+  },
+  {
+    id: 'formula',
+    label: 'Spreadsheet Formulas',
+    shortLabel: 'Formulas',
+    placeholder: 'Describe the calculation you need in SOUL Sheets...',
+    sample: 'Write an IF formula that returns "Over Budget" when B2 exceeds C2, else "On Track".',
+  },
+  {
+    id: 'slides',
+    label: 'Presentation Outline',
+    shortLabel: 'Slides',
+    placeholder: 'Enter topic and audience for a slide-by-slide outline...',
+    sample: 'Create a 5-slide quarterly product review deck outline with concise bullet points.',
+  },
+  {
+    id: 'email',
+    label: 'Email Drafting',
+    shortLabel: 'Email',
+    placeholder: 'Describe the recipient, tone, and purpose of your email...',
+    sample: 'Write a polite follow-up email requesting feedback on our Q2 architecture proposal.',
+  },
+];
+
+export function SoulAi() {
+  const { user, systemConfig } = useAuth();
+  const [mode, setMode] = useState<AiMode>('chat');
+  const [prompt, setPrompt] = useState('');
+  const [context, setContext] = useState('');
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
+  const [messages, setMessages] = useState<Array<{ role: 'user' | 'assistant'; text: string; mode: string }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [savedNotice, setSavedNotice] = useState<{ idx: number; label: string } | null>(null);
+
+  const firstName = user?.display_name?.split(' ')[0] || 'there';
+
+  const submitPrompt = async (overridePrompt?: string, overrideMode?: AiMode) => {
+    const activePrompt = (overridePrompt ?? prompt).trim();
+    const chosenMode = overrideMode ?? mode;
+    if (!activePrompt || loading) return;
+    setError('');
+    setMessages((prev) => [...prev, { role: 'user', text: activePrompt, mode: chosenMode }]);
+    if (!overridePrompt) setPrompt('');
+    setLoading(true);
+    try {
+      const res = await apiFetch<{ text: string }>('/api/ai/assist', {
+        method: 'POST',
+        body: JSON.stringify({ mode: chosenMode, prompt: activePrompt, context }),
+      });
+      setMessages((prev) => [...prev, { role: 'assistant', text: res.text, mode: chosenMode }]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'SOUL AI request failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleAsk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitPrompt();
+  };
+
+  const loadContextFromDoc = async () => {
+    setAttachMenuOpen(false);
+    const res = await apiFetch<{ documents: Array<{ title: string; content_html: string }> }>('/api/docs');
+    const first = res.documents[0];
+    if (first) {
+      const plain = first.content_html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      setContext(`[SOUL Writer: ${first.title}]\n${plain.slice(0, 3000)}`);
+      setContextDrawerOpen(true);
+    }
+  };
+
+  const loadContextFromNote = async () => {
+    setAttachMenuOpen(false);
+    const res = await apiFetch<{ notes: Array<{ title: string; content_html: string }> }>('/api/notes');
+    const first = res.notes[0];
+    if (first) {
+      const plain = first.content_html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+      setContext(`[SOUL Notes: ${first.title}]\n${plain.slice(0, 3000)}`);
+      setContextDrawerOpen(true);
+    }
+  };
+
+  const saveToWriterDoc = async (text: string, idx: number) => {
+    const html = text
+      .split('\n\n')
+      .map((p) => `<p>${p.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`)
+      .join('');
+    await apiFetch('/api/docs', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: `AI Draft (${new Date().toLocaleDateString()})`,
+        content_html: html,
+      }),
+    });
+    setSavedNotice({ idx, label: 'Saved to SOUL Writer' });
+    setTimeout(() => setSavedNotice(null), 2200);
+  };
+
+  const saveToNote = async (text: string, idx: number) => {
+    const html = `<p>${text.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>')}</p>`;
+    await apiFetch('/api/notes', {
+      method: 'POST',
+      body: JSON.stringify({
+        notebook: 'SOUL AI',
+        section: 'Generated Drafts',
+        title: `AI Note (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+        content_html: html,
+      }),
+    });
+    setSavedNotice({ idx, label: 'Saved to SOUL Notes' });
+    setTimeout(() => setSavedNotice(null), 2200);
+  };
+
+  const activeMode = MODES.find((m) => m.id === mode)!;
+
+  const quickChips: Array<{ id: AiMode; label: string; icon: React.ComponentType<{ className?: string }>; prompt: string }> = [
+    { id: 'chat', label: 'Explore', icon: Compass, prompt: MODES[0].sample },
+    { id: 'write', label: 'Draft', icon: PenLine, prompt: MODES[1].sample },
+    { id: 'summarize', label: 'Summarize', icon: ListChecks, prompt: MODES[2].sample },
+    { id: 'formula', label: 'Formulas', icon: Calculator, prompt: MODES[3].sample },
+    { id: 'slides', label: 'Slides', icon: Presentation, prompt: MODES[4].sample },
+  ];
+
+  const renderComposerCard = () => (
+    <form
+      onSubmit={handleAsk}
+      className="w-full max-w-2xl mx-auto rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#1F1F1F] shadow-lg p-3 transition-shadow focus-within:ring-2 focus-within:ring-[#0078D4]/40 relative"
+    >
+      <textarea
+        rows={2}
+        value={prompt}
+        onChange={(e) => setPrompt(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            submitPrompt();
+          }
+        }}
+        placeholder={activeMode.placeholder}
+        className="w-full px-2 py-1.5 bg-transparent text-sm resize-none focus:outline-none placeholder:text-slate-400"
+      />
+      <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 relative">
+          <button
+            type="button"
+            aria-label="Attach workspace context"
+            onClick={() => setAttachMenuOpen((v) => !v)}
+            className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-[#2B2B2B] flex items-center justify-center text-slate-600 dark:text-slate-300"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+
+          {attachMenuOpen && (
+            <div className="absolute left-0 bottom-10 w-52 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#262626] shadow-xl py-1.5 z-30 text-xs">
+              <button
+                type="button"
+                onClick={loadContextFromDoc}
+                className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+              >
+                <FileText className="w-3.5 h-3.5 text-[#185ABD]" />
+                <span>Attach Latest Writer Doc</span>
+              </button>
+              <button
+                type="button"
+                onClick={loadContextFromNote}
+                className="w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2"
+              >
+                <NotebookPen className="w-3.5 h-3.5 text-[#7719AA]" />
+                <span>Attach Latest Note</span>
+              </button>
+            </div>
+          )}
+
+          <select
+            aria-label="Assistant mode"
+            value={mode}
+            onChange={(e) => setMode(e.target.value as AiMode)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-[#F8F9FA] dark:bg-[#282828] text-xs font-medium focus:outline-none"
+          >
+            {MODES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+
+          {context && (
+            <span className="text-[11px] font-medium text-[#0078D4] dark:text-blue-400 px-2">
+              Context attached
+            </span>
+          )}
+        </div>
+
+        <button
+          type="submit"
+          disabled={loading || !prompt.trim()}
+          aria-label="Send message"
+          className="px-3.5 py-1.5 rounded-full bg-[#0078D4] hover:bg-[#106EBE] disabled:opacity-45 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+        >
+          <Send className="w-3.5 h-3.5" />
+          <span>{loading ? 'Thinking...' : 'Ask'}</span>
+        </button>
+      </div>
+    </form>
+  );
+
+  return (
+    <div className="flex-1 flex flex-col lg:flex-row min-h-0 bg-white dark:bg-[#141414]">
+      {/* Copilot Left Navigation Rail */}
+      <aside className="w-full lg:w-64 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-[#F8F9FA] dark:bg-[#1A1A1A] p-3.5 space-y-4 shrink-0 overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <SoulAppLogo id="ai" size={26} />
+            <span className="font-display text-sm font-semibold">SOUL AI</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setMessages([]);
+              setError('');
+              setPrompt('');
+            }}
+            title="New chat"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#242424] hover:border-[#0078D4] text-xs font-medium"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5" />
+            <span>New chat</span>
+          </button>
+        </div>
+
+        <nav className="space-y-0.5 text-xs">
+          {MODES.map((m) => (
+            <button
+              key={m.id}
+              type="button"
+              onClick={() => setMode(m.id)}
+              className={`w-full text-left px-3 py-2 rounded-lg font-medium transition ${
+                mode === m.id
+                  ? 'bg-[#EFF6FC] dark:bg-[#0078D4]/20 text-[#0078D4] dark:text-blue-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-[#242424]'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+          <button
+            type="button"
+            onClick={() => setContextDrawerOpen((v) => !v)}
+            className="w-full flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300"
+          >
+            <span>Workspace Context</span>
+            <span className="text-[11px] text-[#0078D4]">{contextDrawerOpen ? 'Hide' : 'Edit'}</span>
+          </button>
+          {(contextDrawerOpen || Boolean(context)) && (
+            <>
+              <div className="flex gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={loadContextFromDoc}
+                  className="flex-1 px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#242424] hover:border-[#0078D4] flex items-center justify-center gap-1"
+                >
+                  <FileText className="w-3 h-3 text-[#185ABD]" /> Writer
+                </button>
+                <button
+                  type="button"
+                  onClick={loadContextFromNote}
+                  className="flex-1 px-2 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#242424] hover:border-[#0078D4] flex items-center justify-center gap-1"
+                >
+                  <NotebookPen className="w-3 h-3 text-[#7719AA]" /> Note
+                </button>
+              </div>
+              <textarea
+                rows={4}
+                value={context}
+                onChange={(e) => setContext(e.target.value)}
+                placeholder="Paste excerpts or load a document above..."
+                className="w-full px-2.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#141414] text-xs focus:outline-none"
+              />
+            </>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Copilot Canvas */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {!systemConfig.capabilities.geminiConfigured && (
+          <div className="px-5 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900/70 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>GEMINI_API_KEY is not configured on the server yet. Requests will report a setup notice until configured.</span>
+          </div>
+        )}
+
+        {messages.length === 0 ? (
+          <div className="flex-1 flex flex-col items-center justify-center px-6 py-10 max-w-3xl w-full mx-auto space-y-6">
+            <div className="flex flex-col items-center text-center gap-3">
+              <SoulAppLogo id="ai" size={48} />
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-balance">
+                Hi {firstName}, what can I help you with?
+              </h1>
+            </div>
+
+            {renderComposerCard()}
+
+            {/* Video-Matched Quick Action Chips */}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {quickChips.map((chip) => {
+                const ChipIcon = chip.icon;
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    onClick={() => {
+                      setMode(chip.id);
+                      setPrompt(chip.prompt);
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-slate-200 dark:border-slate-700/80 bg-[#F8F9FA] dark:bg-[#1F1F1F] hover:border-[#0078D4] hover:bg-white dark:hover:bg-[#282828] text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                  >
+                    <ChipIcon className="w-3.5 h-3.5 text-[#0078D4] dark:text-blue-400" />
+                    <span>{chip.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {error && (
+              <div className="w-full max-w-2xl p-3 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs">
+                {error}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="flex-1 overflow-y-auto px-6 py-6 space-y-4">
+              {messages.map((m, i) => (
+                <div
+                  key={i}
+                  className={`max-w-3xl mx-auto rounded-2xl p-4 text-sm ${
+                    m.role === 'user'
+                      ? 'bg-[#0078D4] text-white'
+                      : 'bg-[#F8F9FA] dark:bg-[#1F1F1F] border border-slate-200 dark:border-slate-800'
+                  }`}
+                >
+                  <div className="whitespace-pre-wrap leading-relaxed">{m.text}</div>
+                  {m.role === 'assistant' && (
+                    <div className="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(m.text);
+                          setCopiedIdx(i);
+                          setTimeout(() => setCopiedIdx(null), 1500);
+                        }}
+                        className="hover:text-[#0078D4] flex items-center gap-1"
+                      >
+                        {copiedIdx === i ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedIdx === i ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => saveToWriterDoc(m.text, i)}
+                        className="hover:text-[#185ABD] flex items-center gap-1"
+                      >
+                        <FileText className="w-3.5 h-3.5" /> Save to Writer Doc
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => saveToNote(m.text, i)}
+                        className="hover:text-[#7719AA] flex items-center gap-1"
+                      >
+                        <NotebookPen className="w-3.5 h-3.5" /> Save to Note
+                      </button>
+                      {savedNotice?.idx === i && (
+                        <span className="text-emerald-600 dark:text-emerald-400 font-medium">{savedNotice.label}</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {error && (
+                <div className="max-w-3xl mx-auto p-3 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-xs">
+                  {error}
+                </div>
+              )}
+            </div>
+            <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-[#F8F9FA] dark:bg-[#141414]">
+              {renderComposerCard()}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

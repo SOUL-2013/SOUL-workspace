@@ -1,0 +1,789 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Plus,
+  Trash2,
+  Download,
+  Square,
+  Circle,
+  StickyNote,
+  Type,
+  ArrowRight,
+  Pencil,
+  Undo2,
+  MousePointer,
+  Grid,
+  Image as ImageIcon,
+  Eraser,
+  Check,
+  X,
+} from 'lucide-react';
+import { apiFetch } from '../../lib/api';
+
+interface BoardElement {
+  id: string;
+  type: 'rect' | 'circle' | 'sticky' | 'text' | 'arrow' | 'path';
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+  x1?: number;
+  y1?: number;
+  x2?: number;
+  y2?: number;
+  points?: Array<{ x: number; y: number }>;
+  text?: string;
+  color: string;
+  strokeWidth?: number;
+}
+
+interface Whiteboard {
+  id: string;
+  title: string;
+  elements: BoardElement[];
+}
+
+const SWATCHES = ['#0078D4', '#107C41', '#C43E1C', '#7719AA', '#0F172A', '#D97706'];
+const STICKY_COLORS = ['#FEF08A', '#BFDBFE', '#BBF7D0', '#FBCFE8'];
+
+export function SoulWhiteboard() {
+  const [boards, setBoards] = useState<Whiteboard[]>([]);
+  const [activeId, setActiveId] = useState('');
+  const [elements, setElements] = useState<BoardElement[]>([]);
+  const [tool, setTool] = useState<'select' | 'pen' | 'rect' | 'circle' | 'sticky' | 'text' | 'arrow'>('pen');
+  const [color, setColor] = useState('#0078D4');
+  const [strokeWidth, setStrokeWidth] = useState(3);
+  const [showGrid, setShowGrid] = useState(true);
+  const [drawing, setDrawing] = useState(false);
+  const [currentPath, setCurrentPath] = useState<Array<{ x: number; y: number }>>([]);
+  const [arrowStart, setArrowStart] = useState<{ x: number; y: number } | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [dragState, setDragState] = useState<{
+    id: string;
+    startX: number;
+    startY: number;
+    origEl: BoardElement;
+  } | null>(null);
+  const [pendingCreate, setPendingCreate] = useState<{ type: 'sticky' | 'text'; x: number; y: number; text: string } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [renamingBoardId, setRenamingBoardId] = useState<string | null>(null);
+  const [renameTitle, setRenameTitle] = useState('');
+
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  useEffect(() => {
+    apiFetch<{ whiteboards: Whiteboard[] }>('/api/whiteboards').then((res) => {
+      setBoards(res.whiteboards);
+      if (res.whiteboards[0]) {
+        setActiveId(res.whiteboards[0].id);
+        setElements(res.whiteboards[0].elements);
+      }
+    });
+  }, []);
+
+  const persist = async (id: string, nextElements: BoardElement[], title?: string) => {
+    setElements(nextElements);
+    setBoards((prev) =>
+      prev.map((b) => (b.id === id ? { ...b, elements: nextElements, ...(title !== undefined ? { title } : {}) } : b))
+    );
+    await apiFetch(`/api/whiteboards/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ elements: nextElements, ...(title !== undefined ? { title } : {}) }),
+    });
+  };
+
+  const handleCreateBoard = async () => {
+    const res = await apiFetch<{ whiteboard: Whiteboard }>('/api/whiteboards', {
+      method: 'POST',
+      body: JSON.stringify({ title: `Board ${boards.length + 1}`, elements: [] }),
+    });
+    setBoards((prev) => [res.whiteboard, ...prev]);
+    setActiveId(res.whiteboard.id);
+    setElements([]);
+    setSelectedId(null);
+  };
+
+  const handleDeleteBoard = async (id: string) => {
+    await apiFetch(`/api/whiteboards/${id}`, { method: 'DELETE' });
+    const next = boards.filter((b) => b.id !== id);
+    setBoards(next);
+    if (activeId === id) {
+      setActiveId(next[0]?.id || '');
+      setElements(next[0]?.elements || []);
+      setSelectedId(null);
+    }
+  };
+
+  const handleCommitBoardRename = async () => {
+    if (!renamingBoardId || !renameTitle.trim()) {
+      setRenamingBoardId(null);
+      return;
+    }
+    const target = boards.find((b) => b.id === renamingBoardId);
+    if (target) {
+      await persist(target.id, target.elements, renameTitle.trim());
+    }
+    setRenamingBoardId(null);
+  };
+
+  const getCoords = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = svgRef.current!.getBoundingClientRect();
+    return { x: Math.round(e.clientX - rect.left), y: Math.round(e.clientY - rect.top) };
+  };
+
+  const hitTestElement = (pt: { x: number; y: number }): BoardElement | undefined => {
+    for (let i = elements.length - 1; i >= 0; i--) {
+      const el = elements[i];
+      if (el.type === 'rect' || el.type === 'circle' || el.type === 'sticky') {
+        const x = el.x || 0;
+        const y = el.y || 0;
+        const w = el.w || 140;
+        const h = el.h || 90;
+        if (pt.x >= x && pt.x <= x + w && pt.y >= y && pt.y <= y + h) return el;
+      } else if (el.type === 'text') {
+        const x = el.x || 0;
+        const y = el.y || 0;
+        if (pt.x >= x - 8 && pt.x <= x + 180 && pt.y >= y - 22 && pt.y <= y + 10) return el;
+      } else if (el.type === 'arrow') {
+        const minX = Math.min(el.x1 || 0, el.x2 || 0) - 10;
+        const maxX = Math.max(el.x1 || 0, el.x2 || 0) + 10;
+        const minY = Math.min(el.y1 || 0, el.y2 || 0) - 10;
+        const maxY = Math.max(el.y1 || 0, el.y2 || 0) + 10;
+        if (pt.x >= minX && pt.x <= maxX && pt.y >= minY && pt.y <= maxY) return el;
+      }
+    }
+    return undefined;
+  };
+
+  const handleMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (!activeId) return;
+    const pt = getCoords(e);
+    if (tool === 'select') {
+      const hit = hitTestElement(pt);
+      if (hit) {
+        setSelectedId(hit.id);
+        setDragState({ id: hit.id, startX: pt.x, startY: pt.y, origEl: { ...hit } });
+      } else {
+        setSelectedId(null);
+      }
+      return;
+    }
+
+    if (tool === 'pen') {
+      setDrawing(true);
+      setCurrentPath([pt]);
+    } else if (tool === 'arrow') {
+      setArrowStart(pt);
+    } else if (tool === 'sticky' || tool === 'text') {
+      setPendingCreate({
+        type: tool,
+        x: pt.x,
+        y: pt.y,
+        text: tool === 'sticky' ? 'Key Idea' : 'Label',
+      });
+    } else if (tool === 'rect' || tool === 'circle') {
+      const created: BoardElement = {
+        id: crypto.randomUUID(),
+        type: tool,
+        x: Math.max(12, pt.x - 65),
+        y: Math.max(12, pt.y - 42),
+        w: 130,
+        h: 84,
+        color,
+        strokeWidth,
+      };
+      setSelectedId(created.id);
+      persist(activeId, [...elements, created]);
+    }
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const pt = getCoords(e);
+    if (dragState) {
+      const dx = pt.x - dragState.startX;
+      const dy = pt.y - dragState.startY;
+      setElements((prev) =>
+        prev.map((el) => {
+          if (el.id !== dragState.id) return el;
+          if (el.type === 'arrow') {
+            return {
+              ...el,
+              x1: (dragState.origEl.x1 || 0) + dx,
+              y1: (dragState.origEl.y1 || 0) + dy,
+              x2: (dragState.origEl.x2 || 0) + dx,
+              y2: (dragState.origEl.y2 || 0) + dy,
+            };
+          }
+          return {
+            ...el,
+            x: Math.max(0, (dragState.origEl.x || 0) + dx),
+            y: Math.max(0, (dragState.origEl.y || 0) + dy),
+          };
+        })
+      );
+      return;
+    }
+    if (!drawing || tool !== 'pen') return;
+    setCurrentPath((prev) => [...prev, pt]);
+  };
+
+  const handleMouseUp = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (dragState && activeId) {
+      setDragState(null);
+      persist(activeId, elements);
+      return;
+    }
+    if (tool === 'pen' && drawing) {
+      setDrawing(false);
+      if (currentPath.length > 1) {
+        persist(activeId, [
+          ...elements,
+          { id: crypto.randomUUID(), type: 'path', points: currentPath, color, strokeWidth },
+        ]);
+      }
+      setCurrentPath([]);
+    } else if (tool === 'arrow' && arrowStart) {
+      const end = getCoords(e);
+      if (Math.hypot(end.x - arrowStart.x, end.y - arrowStart.y) > 4) {
+        const created: BoardElement = {
+          id: crypto.randomUUID(),
+          type: 'arrow',
+          x1: arrowStart.x,
+          y1: arrowStart.y,
+          x2: end.x,
+          y2: end.y,
+          color,
+          strokeWidth,
+        };
+        setSelectedId(created.id);
+        persist(activeId, [...elements, created]);
+      }
+      setArrowStart(null);
+    }
+  };
+
+  const confirmCreatePending = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pendingCreate || !activeId) return;
+    const text = pendingCreate.text.trim() || (pendingCreate.type === 'sticky' ? 'Sticky Note' : 'Annotation');
+    const created: BoardElement =
+      pendingCreate.type === 'sticky'
+        ? {
+            id: crypto.randomUUID(),
+            type: 'sticky',
+            x: pendingCreate.x,
+            y: pendingCreate.y,
+            w: 180,
+            h: 118,
+            text,
+            color: '#FEF08A',
+          }
+        : {
+            id: crypto.randomUUID(),
+            type: 'text',
+            x: pendingCreate.x,
+            y: pendingCreate.y,
+            text,
+            color,
+          };
+    setSelectedId(created.id);
+    setPendingCreate(null);
+    persist(activeId, [...elements, created]);
+  };
+
+  const selectedElement = elements.find((e) => e.id === selectedId) || null;
+
+  const updateSelectedElement = (patch: Partial<BoardElement>) => {
+    if (!selectedId || !activeId) return;
+    const next = elements.map((el) => (el.id === selectedId ? { ...el, ...patch } : el));
+    persist(activeId, next);
+  };
+
+  const deleteSelectedElement = () => {
+    if (!selectedId || !activeId) return;
+    const next = elements.filter((el) => el.id !== selectedId);
+    setSelectedId(null);
+    persist(activeId, next);
+  };
+
+  const exportSvg = () => {
+    if (!svgRef.current) return;
+    const xml = new XMLSerializer().serializeToString(svgRef.current);
+    const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'soul-whiteboard.svg';
+    a.click();
+  };
+
+  const exportPng = () => {
+    if (!svgRef.current) return;
+    const svg = svgRef.current;
+    const rect = svg.getBoundingClientRect();
+    const width = Math.max(960, Math.round(rect.width));
+    const height = Math.max(560, Math.round(rect.height));
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.setAttribute('width', String(width));
+    clone.setAttribute('height', String(height));
+    const xml = new XMLSerializer().serializeToString(clone);
+    const img = new window.Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0);
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = 'soul-whiteboard.png';
+      a.click();
+    };
+    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
+  };
+
+  const activeBoard = boards.find((b) => b.id === activeId);
+
+  return (
+    <div className="flex-1 flex flex-col lg:flex-row min-h-0 bg-[#F3F4F6] dark:bg-[#0D1017]">
+      {/* Boards Sidebar */}
+      <aside className="w-full lg:w-60 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-3 flex flex-col gap-3 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-sm bg-[#0078D4]" />
+            <span className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">Whiteboards</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleCreateBoard}
+            className="px-2.5 py-1 rounded-md bg-[#0078D4] hover:bg-[#106EBE] text-white text-xs font-medium flex items-center gap-1 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" /> New
+          </button>
+        </div>
+
+        <div className="space-y-1 flex-1 overflow-y-auto">
+          {boards.map((b) => (
+            <div
+              key={b.id}
+              className={`px-2.5 py-2 rounded-md flex items-center justify-between gap-1.5 text-xs ${
+                activeId === b.id
+                  ? 'bg-[#EFF6FC] dark:bg-[#0078D4]/15 text-[#0078D4] dark:text-blue-300 font-semibold border border-[#C7E0F4] dark:border-[#0078D4]/30'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 border border-transparent'
+              }`}
+            >
+              {renamingBoardId === b.id ? (
+                <div className="flex items-center gap-1 flex-1 min-w-0">
+                  <input
+                    type="text"
+                    value={renameTitle}
+                    onChange={(e) => setRenameTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleCommitBoardRename();
+                      if (e.key === 'Escape') setRenamingBoardId(null);
+                    }}
+                    aria-label="Rename whiteboard"
+                    className="flex-1 min-w-0 px-1.5 py-0.5 rounded border border-[#0078D4] bg-white dark:bg-slate-900 text-xs"
+                    autoFocus
+                  />
+                  <button type="button" onClick={handleCommitBoardRename} aria-label="Confirm rename" className="text-emerald-600">
+                    <Check className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveId(b.id);
+                      setElements(b.elements);
+                      setSelectedId(null);
+                    }}
+                    onDoubleClick={() => {
+                      setRenamingBoardId(b.id);
+                      setRenameTitle(b.title);
+                    }}
+                    className="truncate flex-1 text-left"
+                    title="Double-click to rename"
+                  >
+                    {b.title}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${b.title}`}
+                    onClick={() => handleDeleteBoard(b.id)}
+                    className="text-slate-400 hover:text-red-500 shrink-0"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div className="pt-2 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 space-y-1">
+          <div>Elements: <span className="font-semibold tabular-nums">{elements.length}</span></div>
+          <div>Tip: Use Select to drag shapes & edit text.</div>
+        </div>
+      </aside>
+
+      {/* Main Canvas Area */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Fluent Ribbon Bar */}
+        <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([
+              ['select', 'Select / Move', MousePointer],
+              ['pen', 'Draw', Pencil],
+              ['rect', 'Rectangle', Square],
+              ['circle', 'Circle', Circle],
+              ['sticky', 'Sticky Note', StickyNote],
+              ['text', 'Text', Type],
+              ['arrow', 'Connector', ArrowRight],
+            ] as const).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTool(id)}
+                className={`px-2.5 py-1.5 rounded-md border flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+                  tool === id
+                    ? 'bg-[#0078D4] text-white border-[#0078D4] font-medium'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" /> {label}
+              </button>
+            ))}
+
+            <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1" />
+
+            {/* Swatches & stroke width */}
+            <div className="flex items-center gap-1">
+              {SWATCHES.map((sw) => (
+                <button
+                  key={sw}
+                  type="button"
+                  aria-label={`Color ${sw}`}
+                  onClick={() => setColor(sw)}
+                  style={{ backgroundColor: sw }}
+                  className={`w-5 h-5 rounded-full border ${
+                    color === sw ? 'ring-2 ring-[#0078D4] ring-offset-1 dark:ring-offset-[#141821]' : 'border-slate-300 dark:border-slate-600'
+                  }`}
+                />
+              ))}
+              <input
+                type="color"
+                aria-label="Custom stroke color"
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+                className="w-6 h-6 rounded border border-slate-200 dark:border-slate-700 bg-transparent cursor-pointer"
+              />
+            </div>
+
+            <select
+              aria-label="Stroke width"
+              value={strokeWidth}
+              onChange={(e) => setStrokeWidth(Number(e.target.value))}
+              className="px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1017] text-xs"
+            >
+              <option value={2}>Thin (2px)</option>
+              <option value={3}>Medium (3px)</option>
+              <option value={6}>Thick (6px)</option>
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowGrid((g) => !g)}
+              className={`px-2.5 py-1.5 rounded-md border flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                showGrid ? 'border-[#0078D4] text-[#0078D4] bg-[#EFF6FC] dark:bg-[#0078D4]/15' : 'border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              <Grid className="w-3.5 h-3.5" /> Grid
+            </button>
+            <button
+              type="button"
+              onClick={() => activeId && elements.length > 0 && persist(activeId, elements.slice(0, -1))}
+              className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <Undo2 className="w-3.5 h-3.5" /> Undo
+            </button>
+
+            {confirmClear ? (
+              <div className="flex items-center gap-1 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-md px-2 py-1">
+                <span className="text-[11px] text-red-600 dark:text-red-300">Clear all?</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeId) persist(activeId, []);
+                    setSelectedId(null);
+                    setConfirmClear(false);
+                  }}
+                  className="text-red-600 font-semibold hover:underline"
+                >
+                  Yes
+                </button>
+                <button type="button" onClick={() => setConfirmClear(false)} className="text-slate-500 ml-1">
+                  No
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmClear(true)}
+                className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1 whitespace-nowrap shrink-0"
+              >
+                <Eraser className="w-3.5 h-3.5" /> Clear
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={exportSvg}
+              className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" /> SVG
+            </button>
+            <button
+              type="button"
+              onClick={exportPng}
+              className="px-2.5 py-1.5 rounded-md bg-[#0078D4] hover:bg-[#106EBE] text-white flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <ImageIcon className="w-3.5 h-3.5" /> PNG
+            </button>
+          </div>
+        </div>
+
+        {/* Inline Creation Popover (replaces window.prompt) */}
+        {pendingCreate && (
+          <form
+            onSubmit={confirmCreatePending}
+            className="px-4 py-2 bg-[#EFF6FC] dark:bg-[#0078D4]/15 border-b border-[#C7E0F4] dark:border-[#0078D4]/30 flex flex-wrap items-center gap-2 text-xs"
+          >
+            <span className="font-semibold text-[#0078D4] dark:text-blue-300">
+              {pendingCreate.type === 'sticky' ? 'New Sticky Note:' : 'New Canvas Label:'}
+            </span>
+            <input
+              type="text"
+              value={pendingCreate.text}
+              onChange={(e) => setPendingCreate({ ...pendingCreate, text: e.target.value })}
+              placeholder={pendingCreate.type === 'sticky' ? 'Enter sticky note content...' : 'Enter text label...'}
+              aria-label="New whiteboard element text"
+              className="flex-1 min-w-[220px] max-w-md px-2.5 py-1 rounded border border-[#0078D4]/40 bg-white dark:bg-[#141821] text-slate-900 dark:text-slate-100"
+              autoFocus
+            />
+            <button type="submit" className="px-3 py-1 rounded bg-[#0078D4] text-white font-medium">
+              Place on Board
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingCreate(null)}
+              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+            >
+              Cancel
+            </button>
+          </form>
+        )}
+
+        {/* Selected Element Inspector Bar */}
+        {selectedElement && (
+          <div className="px-4 py-1.5 bg-slate-50 dark:bg-[#181D27] border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-3 text-xs">
+            <span className="font-semibold text-slate-600 dark:text-slate-300 capitalize">
+              Selected: {selectedElement.type}
+            </span>
+            {(selectedElement.type === 'sticky' || selectedElement.type === 'text' || selectedElement.type === 'rect') && (
+              <input
+                type="text"
+                aria-label="Edit element text"
+                value={selectedElement.text || ''}
+                placeholder="Element text..."
+                onChange={(e) => updateSelectedElement({ text: e.target.value })}
+                className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1017] min-w-[200px]"
+              />
+            )}
+            {selectedElement.type === 'sticky' && (
+              <div className="flex items-center gap-1">
+                {STICKY_COLORS.map((sc) => (
+                  <button
+                    key={sc}
+                    type="button"
+                    aria-label={`Sticky color ${sc}`}
+                    onClick={() => updateSelectedElement({ color: sc })}
+                    style={{ backgroundColor: sc }}
+                    className={`w-4 h-4 rounded border ${
+                      selectedElement.color === sc ? 'ring-2 ring-[#0078D4]' : 'border-slate-300'
+                    }`}
+                  />
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={deleteSelectedElement}
+              className="px-2 py-1 rounded text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 flex items-center gap-1"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Remove Element
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedId(null)}
+              aria-label="Close inspector"
+              className="ml-auto text-slate-400 hover:text-slate-600"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Canvas */}
+        <div className="flex-1 overflow-auto p-4">
+          <svg
+            ref={svgRef}
+            data-testid="whiteboard-canvas"
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            className={`w-full h-full min-h-[580px] rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] shadow-sm ${
+              tool === 'select' ? 'cursor-default' : 'cursor-crosshair'
+            }`}
+          >
+            <defs>
+              <pattern id="soul-dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+                <circle cx="2" cy="2" r="1.1" fill="#94a3b8" fillOpacity="0.35" />
+              </pattern>
+              <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+                <polygon points="0 0, 10 3.5, 0 7" fill="#64748b" />
+              </marker>
+            </defs>
+
+            {showGrid && <rect width="100%" height="100%" fill="url(#soul-dot-grid)" />}
+
+            {elements.map((el) => {
+              const isSel = selectedId === el.id;
+              if (el.type === 'rect') {
+                return (
+                  <g key={el.id}>
+                    <rect
+                      x={el.x}
+                      y={el.y}
+                      width={el.w}
+                      height={el.h}
+                      rx={8}
+                      fill={el.color}
+                      fillOpacity={0.16}
+                      stroke={isSel ? '#0078D4' : el.color}
+                      strokeWidth={isSel ? 3 : el.strokeWidth || 2}
+                    />
+                    {el.text && (
+                      <text x={(el.x || 0) + 12} y={(el.y || 0) + 28} fill="currentColor" fontSize="13">
+                        {el.text}
+                      </text>
+                    )}
+                  </g>
+                );
+              }
+              if (el.type === 'circle') {
+                return (
+                  <ellipse
+                    key={el.id}
+                    cx={(el.x || 0) + (el.w || 120) / 2}
+                    cy={(el.y || 0) + (el.h || 84) / 2}
+                    rx={(el.w || 120) / 2}
+                    ry={(el.h || 84) / 2}
+                    fill={el.color}
+                    fillOpacity={0.16}
+                    stroke={isSel ? '#0078D4' : el.color}
+                    strokeWidth={isSel ? 3 : el.strokeWidth || 2}
+                  />
+                );
+              }
+              if (el.type === 'sticky') {
+                return (
+                  <g key={el.id}>
+                    <rect
+                      x={el.x}
+                      y={el.y}
+                      width={el.w || 180}
+                      height={el.h || 118}
+                      rx={6}
+                      fill={el.color}
+                      stroke={isSel ? '#0078D4' : '#ca8a04'}
+                      strokeWidth={isSel ? 2.5 : 1}
+                    />
+                    <foreignObject x={(el.x || 0) + 10} y={(el.y || 0) + 10} width={(el.w || 180) - 20} height={(el.h || 118) - 20}>
+                      <div className="text-xs text-slate-900 font-medium whitespace-pre-wrap leading-snug">{el.text}</div>
+                    </foreignObject>
+                  </g>
+                );
+              }
+              if (el.type === 'text') {
+                return (
+                  <text
+                    key={el.id}
+                    x={el.x}
+                    y={el.y}
+                    fill={el.color}
+                    fontSize="16"
+                    fontWeight="600"
+                    textDecoration={isSel ? 'underline' : undefined}
+                  >
+                    {el.text}
+                  </text>
+                );
+              }
+              if (el.type === 'arrow') {
+                return (
+                  <line
+                    key={el.id}
+                    x1={el.x1}
+                    y1={el.y1}
+                    x2={el.x2}
+                    y2={el.y2}
+                    stroke={isSel ? '#0078D4' : el.color}
+                    strokeWidth={el.strokeWidth || 2.5}
+                    markerEnd="url(#arrowhead)"
+                  />
+                );
+              }
+              if (el.type === 'path' && el.points) {
+                const d = el.points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+                return (
+                  <path
+                    key={el.id}
+                    d={d}
+                    fill="none"
+                    stroke={el.color}
+                    strokeWidth={el.strokeWidth || 2.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                );
+              }
+              return null;
+            })}
+
+            {currentPath.length > 1 && (
+              <path
+                d={currentPath.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ')}
+                fill="none"
+                stroke={color}
+                strokeWidth={strokeWidth}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+          </svg>
+        </div>
+
+        {/* Status Bar */}
+        <footer className="px-4 py-1.5 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] text-[11px] text-slate-500 flex items-center justify-between">
+          <span>Active Board: <strong className="text-slate-700 dark:text-slate-200">{activeBoard?.title || 'None'}</strong></span>
+          <span>Tool: <strong className="capitalize text-slate-700 dark:text-slate-200">{tool}</strong> · {elements.length} items</span>
+        </footer>
+      </div>
+    </div>
+  );
+}

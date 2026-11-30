@@ -1,0 +1,6 @@
+{
+  "name": "SOUL WORKSPACE",
+  "description": "Where ideas meet advanced ecosystem — unified productivity suite by Soumadip Orbit Universal Labs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
