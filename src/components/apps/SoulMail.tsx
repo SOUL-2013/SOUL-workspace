@@ -23,6 +23,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Mail,
+  MailOpen,
+  Download,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 
@@ -306,12 +308,32 @@ export function SoulMail() {
     loadMail();
   };
 
-  const toggleFlag = async (msg: MailMessage, field: 'is_starred' | 'is_important') => {
+  const toggleFlag = async (msg: MailMessage, field: 'is_starred' | 'is_important' | 'is_read') => {
     await apiFetch(`/api/mail/${msg.id}`, {
       method: 'PATCH',
       body: JSON.stringify({ [field]: !msg[field] }),
     });
     loadMail();
+  };
+
+  const handleExportEml = (msg: MailMessage) => {
+    const eml = [
+      `From: ${msg.from_address}`,
+      `To: ${msg.to_addresses.join(', ')}`,
+      msg.cc_addresses.length ? `Cc: ${msg.cc_addresses.join(', ')}` : '',
+      `Subject: ${msg.subject || '(No subject)'}`,
+      `Date: ${new Date(msg.created_at).toUTCString()}`,
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      msg.body_html,
+    ]
+      .filter(Boolean)
+      .join('\r\n');
+    const blob = new Blob([eml], { type: 'message/rfc822;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${(msg.subject || 'message').replace(/[^a-z0-9-_]+/gi, '_')}.eml`;
+    a.click();
   };
 
   const toggleLabel = async (msg: MailMessage, label: string) => {
@@ -526,7 +548,7 @@ export function SoulMail() {
                   type="button"
                   onClick={() => handleOpenMessage(m)}
                   className={`w-full p-3 text-left transition-colors ${
-                    selectedId === m.id ? 'bg-[#EFF6FC] dark:bg-blue-950/30 border-l-2 border-[#0078D4]' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    selectedId === m.id ? 'bg-[#EFF6FC] dark:bg-blue-950/30 ring-1 ring-inset ring-blue-500/25' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-xs">
@@ -583,6 +605,24 @@ export function SoulMail() {
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      aria-label={selected.is_read ? 'Mark as unread' : 'Mark as read'}
+                      title={selected.is_read ? 'Mark as unread' : 'Mark as read'}
+                      onClick={() => toggleFlag(selected, 'is_read')}
+                      className="p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                    >
+                      {selected.is_read ? <Mail className="w-3.5 h-3.5" /> : <MailOpen className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Export EML"
+                      title="Export .eml"
+                      onClick={() => handleExportEml(selected)}
+                      className="p-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
                     <button type="button" aria-label="Star email" onClick={() => toggleFlag(selected, 'is_starred')} className={`p-1.5 rounded border border-slate-200 dark:border-slate-700 ${selected.is_starred ? 'text-amber-500' : ''}`}>
                       <Star className="w-3.5 h-3.5" />
                     </button>
@@ -705,6 +745,23 @@ export function SoulMail() {
               <input type="text" placeholder="BCC" value={bccField} onChange={(e) => setBccField(e.target.value)} className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017] text-xs" />
             </div>
             <input type="text" placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017] text-sm" />
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-slate-400">Quick templates:</span>
+              {[
+                { label: 'Acknowledge', text: 'Thank you for reaching out. I have received this update and will review it shortly.' },
+                { label: 'Schedule Sync', text: 'Are you available for a 20-minute sync tomorrow afternoon to finalize next steps?' },
+                { label: 'Request Follow-up', text: 'Following up on our previous thread—please let me know once the deliverables are ready for review.' },
+              ].map((tpl) => (
+                <button
+                  key={tpl.label}
+                  type="button"
+                  onClick={() => setBody((prev) => (prev.trim() ? `${tpl.text}\n\n${prev}` : tpl.text))}
+                  className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                >
+                  {tpl.label}
+                </button>
+              ))}
+            </div>
             <textarea rows={7} placeholder="Write your message..." value={body} onChange={(e) => setBody(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017] text-sm" />
 
             {attachedNames.length > 0 && (

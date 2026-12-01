@@ -32,6 +32,7 @@ export function SoulContacts() {
   const [selectedId, setSelectedId] = useState<string>('');
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState('all');
+  const [letterFilter, setLetterFilter] = useState('all');
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState(false);
   const [copiedField, setCopiedField] = useState('');
@@ -163,9 +164,35 @@ export function SoulContacts() {
     setTimeout(() => setCopiedField(''), 1400);
   };
 
+  const exportVcard = (c: Contact) => {
+    const vcf = [
+      'BEGIN:VCARD',
+      'VERSION:3.0',
+      `FN:${c.full_name}`,
+      c.company ? `ORG:${c.company}` : '',
+      c.role_title ? `TITLE:${c.role_title}` : '',
+      c.email ? `EMAIL;TYPE=INTERNET:${c.email}` : '',
+      c.phone ? `TEL;TYPE=WORK:${c.phone}` : '',
+      c.notes ? `NOTE:${c.notes.replace(/\n/g, '\\n')}` : '',
+      'END:VCARD',
+    ]
+      .filter(Boolean)
+      .join('\r\n');
+    const blob = new Blob([vcf], { type: 'text/vcard;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${c.full_name.replace(/[^a-z0-9-_]+/gi, '_')}.vcf`;
+    a.click();
+  };
+
   const groups = Array.from(new Set(contacts.map((c) => c.group_name)));
+  const availableLetters = Array.from(
+    new Set(contacts.map((c) => c.full_name.trim()[0]?.toUpperCase()).filter((ch) => ch && /[A-Z]/.test(ch)))
+  ).sort();
+
   const filtered = contacts.filter((c) => {
     if (groupFilter !== 'all' && c.group_name !== groupFilter) return false;
+    if (letterFilter !== 'all' && !c.full_name.trim().toUpperCase().startsWith(letterFilter)) return false;
     if (!search.trim()) return true;
     const q = search.toLowerCase();
     return (
@@ -242,7 +269,29 @@ export function SoulContacts() {
       {/* Master-Detail Split View */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
         {/* Contact Directory List */}
-        <div className="w-full lg:w-96 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+        <div className="w-full lg:w-96 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] flex flex-col">
+          {availableLetters.length > 0 && (
+            <div className="px-3 py-2 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center gap-1 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setLetterFilter('all')}
+                className={`px-1.5 py-0.5 rounded font-medium ${letterFilter === 'all' ? 'bg-[#0078D4] text-white' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+              >
+                All
+              </button>
+              {availableLetters.map((ltr) => (
+                <button
+                  key={ltr}
+                  type="button"
+                  onClick={() => setLetterFilter((prev) => (prev === ltr ? 'all' : ltr))}
+                  className={`px-1.5 py-0.5 rounded font-medium ${letterFilter === ltr ? 'bg-[#0078D4] text-white' : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                >
+                  {ltr}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
           {filtered.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-400">
               No contacts match your filter. Click &ldquo;New Contact&rdquo; to add one.
@@ -259,7 +308,7 @@ export function SoulContacts() {
                 }}
                 className={`w-full text-left px-4 py-3 flex items-center gap-3 transition ${
                   selectedId === c.id
-                    ? 'bg-[#EFF6FC] dark:bg-[#0078D4]/15 border-l-2 border-[#0078D4]'
+                    ? 'bg-[#EFF6FC] dark:bg-[#0078D4]/15 ring-1 ring-inset ring-blue-500/25'
                     : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                 }`}
               >
@@ -276,6 +325,7 @@ export function SoulContacts() {
               </button>
             ))
           )}
+          </div>
         </div>
 
         {/* Contact Inspector */}
@@ -349,6 +399,13 @@ export function SoulContacts() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => exportVcard(selectedContact)}
+                      className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" /> vCard
+                    </button>
                     <button
                       type="button"
                       onClick={() => {

@@ -1,5 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, EyeOff, ArrowRight, Sun, Moon, ShieldCheck, KeyRound, MailCheck } from 'lucide-react';
+import {
+  Eye,
+  EyeOff,
+  ArrowRight,
+  Sun,
+  Moon,
+  ShieldCheck,
+  KeyRound,
+  MailCheck,
+  UserCheck,
+  LogIn,
+} from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { apiFetch } from '../../lib/api';
@@ -8,18 +19,15 @@ import { SoulAppLogo } from '../common/SoulAppLogo';
 type AuthMode = 'login' | 'register' | 'bootstrap' | 'reset';
 
 export function SoulIdAuth() {
-  const { needsBootstrap, login, register, bootstrapAdmin } = useAuth();
+  const { needsBootstrap, login, register, bootstrapAdmin, enterGuestWorkspace } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [mode, setMode] = useState<AuthMode>(needsBootstrap ? 'bootstrap' : 'login');
+  const [mode, setMode] = useState<AuthMode>('login');
 
   useEffect(() => {
-    if (needsBootstrap) {
-      setMode('bootstrap');
-    } else if (mode === 'bootstrap') {
+    if (!needsBootstrap && mode === 'bootstrap') {
       setMode('login');
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needsBootstrap]);
+  }, [needsBootstrap, mode]);
 
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
@@ -39,6 +47,19 @@ export function SoulIdAuth() {
 
   const sanitizeUsername = (val: string) =>
     val.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_.-]/g, '');
+
+  const handleGuestEntry = async () => {
+    setError('');
+    setInfo('');
+    setSubmitting(true);
+    try {
+      await enterGuestWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to start guest workspace.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +112,7 @@ export function SoulIdAuth() {
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       {/* Left Architectural Showcase */}
-      <div className="relative lg:w-[46%] min-h-[260px] lg:min-h-screen overflow-hidden bg-slate-900 flex flex-col justify-between p-8 lg:p-12 text-white">
+      <div className="relative lg:w-[46%] min-h-[240px] lg:min-h-screen overflow-hidden bg-slate-900 flex flex-col justify-between p-8 lg:p-12 text-white">
         <img
           src="/src/assets/images/soul_workspace_backdrop_1796019923307.jpg"
           alt="SOUL WORKSPACE architectural glass field"
@@ -106,7 +127,7 @@ export function SoulIdAuth() {
           </div>
           <div>
             <div className="font-display text-lg font-bold tracking-tight">SOUL WORKSPACE</div>
-            <div className="text-xs text-slate-300">Soumadip Orbit Universal Labs</div>
+            <div className="text-xs text-slate-300">Unified Cloud Productivity Suite</div>
           </div>
         </div>
 
@@ -115,7 +136,7 @@ export function SoulIdAuth() {
             Where ideas meet advanced ecosystem.
           </h1>
           <p className="mt-4 text-sm lg:text-base text-slate-200 leading-relaxed">
-            One unified SOUL ID connects rich documents, formula spreadsheets, presentations, relational databases, encrypted file storage, and workspace intelligence.
+            One unified SOUL ID connects rich documents, formula spreadsheets, presentations, relational databases, encrypted file storage, and built-in Pollinations AI.
           </p>
         </div>
 
@@ -139,7 +160,7 @@ export function SoulIdAuth() {
             type="button"
             onClick={() => theme === 'dark' && toggleTheme()}
             aria-label="Switch to Light White mode"
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
               theme === 'light' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 dark:text-slate-400'
             }`}
           >
@@ -150,7 +171,7 @@ export function SoulIdAuth() {
             type="button"
             onClick={() => theme === 'light' && toggleTheme()}
             aria-label="Switch to Dark mode"
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors ${
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
               theme === 'dark' ? 'bg-[#222836] text-white shadow-xs' : 'text-slate-600'
             }`}
           >
@@ -160,7 +181,7 @@ export function SoulIdAuth() {
         </div>
 
         <div className="w-full max-w-md mx-auto">
-          <div className="mb-6">
+          <div className="mb-5">
             <h2 className="font-display text-2xl font-bold tracking-tight">
               {mode === 'bootstrap'
                 ? 'Initialize Workspace Admin'
@@ -172,52 +193,66 @@ export function SoulIdAuth() {
             </h2>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
               {mode === 'bootstrap'
-                ? 'No accounts exist yet on this server. Claim the primary Super Administrator identity.'
+                ? 'Create the primary Super Administrator account for this workspace.'
                 : mode === 'register'
-                ? 'Register once to access every SOUL WORKSPACE application.'
+                ? needsBootstrap
+                  ? 'Register to create your workspace account (first account receives Admin role).'
+                  : 'Register once to access every SOUL WORKSPACE application.'
                 : mode === 'reset'
                 ? 'Verify your recovery token to set a new password.'
-                : 'Access Mail, Writer, Sheets, Drive, Database, and all workspace apps.'}
+                : 'Sign in with your account credentials or choose another sign-in option below.'}
             </p>
           </div>
 
-          {!needsBootstrap && (
-            <div className="flex items-center gap-1 p-1 mb-6 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+          {/* Always-visible Sign-In Mode Switcher */}
+          <div className="flex items-center gap-1 p-1 mb-5 rounded-lg bg-slate-200/70 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => { setMode('login'); setError(''); setInfo(''); }}
+              className={`flex-1 py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                mode === 'login'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('register'); setError(''); setInfo(''); }}
+              className={`flex-1 py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                mode === 'register'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Create Account
+            </button>
+            {needsBootstrap && (
               <button
                 type="button"
-                onClick={() => { setMode('login'); setError(''); setInfo(''); }}
-                className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  mode === 'login'
+                onClick={() => { setMode('bootstrap'); setError(''); setInfo(''); }}
+                className={`flex-1 py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                  mode === 'bootstrap'
                     ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
-                Sign In
+                Admin Setup
               </button>
-              <button
-                type="button"
-                onClick={() => { setMode('register'); setError(''); setInfo(''); }}
-                className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  mode === 'register'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Create SOUL ID
-              </button>
-              <button
-                type="button"
-                onClick={() => { setMode('reset'); setError(''); setInfo(''); }}
-                className={`flex-1 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  mode === 'reset'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                Reset Password
-              </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              onClick={() => { setMode('reset'); setError(''); setInfo(''); }}
+              className={`flex-1 py-2 px-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                mode === 'reset'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Reset
+            </button>
+          </div>
 
           {error && (
             <div role="alert" className="mb-4 px-3.5 py-2.5 rounded-lg border border-red-300 dark:border-red-900 bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 text-sm">
@@ -244,7 +279,7 @@ export function SoulIdAuth() {
                     required
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="Soumadip Sen"
+                    placeholder="Your full name"
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
@@ -261,7 +296,7 @@ export function SoulIdAuth() {
                       minLength={3}
                       value={username}
                       onChange={(e) => setUsername(sanitizeUsername(e.target.value))}
-                      placeholder="soumadip"
+                      placeholder="username"
                       className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
@@ -296,7 +331,7 @@ export function SoulIdAuth() {
                   required
                   value={identifier}
                   onChange={(e) => setIdentifier(e.target.value)}
-                  placeholder="you@example.com or username"
+                  placeholder="name@company.com or username"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -342,7 +377,7 @@ export function SoulIdAuth() {
                   required
                   value={resetEmail}
                   onChange={(e) => setResetEmail(e.target.value)}
-                  placeholder="you@example.com"
+                  placeholder="name@company.com"
                   className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
                 />
               </div>
@@ -360,6 +395,7 @@ export function SoulIdAuth() {
                     required
                     value={resetToken}
                     onChange={(e) => setResetToken(e.target.value)}
+                    placeholder="Paste recovery token"
                     className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
@@ -389,11 +425,12 @@ export function SoulIdAuth() {
               {mode === 'bootstrap' && <ShieldCheck className="w-4 h-4" />}
               {mode === 'reset' && <KeyRound className="w-4 h-4" />}
               {mode === 'register' && <MailCheck className="w-4 h-4" />}
+              {mode === 'login' && <LogIn className="w-4 h-4" />}
               <span>
                 {submitting
                   ? 'Please wait...'
                   : mode === 'bootstrap'
-                  ? 'Claim Super Admin & Enter Workspace'
+                  ? 'Claim Admin & Enter Workspace'
                   : mode === 'register'
                   ? 'Create SOUL ID'
                   : mode === 'reset'
@@ -405,6 +442,40 @@ export function SoulIdAuth() {
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
+
+          {/* Alternative Instant Sign-In Options */}
+          <div className="mt-6">
+            <div className="relative flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
+              <div className="w-full border-t border-slate-200 dark:border-slate-800" />
+              <span className="px-3 bg-white dark:bg-[#0D1017] whitespace-nowrap">Or sign-in options</span>
+              <div className="w-full border-t border-slate-200 dark:border-slate-800" />
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={handleGuestEntry}
+                className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 hover:border-blue-600 dark:hover:border-blue-500 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors whitespace-nowrap"
+              >
+                <UserCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <span>Guest Workspace</span>
+              </button>
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  setMode(mode === 'register' ? 'login' : 'register');
+                  setError('');
+                  setInfo('');
+                }}
+                className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#131722] hover:border-blue-600 dark:hover:border-blue-500 text-xs font-medium text-slate-800 dark:text-slate-200 transition-colors whitespace-nowrap"
+              >
+                <MailCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <span>{mode === 'register' ? 'Existing Account' : 'New SOUL ID'}</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

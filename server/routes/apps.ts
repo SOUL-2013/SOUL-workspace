@@ -4,7 +4,6 @@ import crypto from 'node:crypto';
 import express from 'express';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
-import { GoogleGenAI } from '@google/genai';
 import {
   db,
   getUploadsDir,
@@ -14,6 +13,7 @@ import {
 } from '../db.ts';
 import { requireAuth, requireRole, type AuthedRequest } from '../auth.ts';
 import { sanitizeIdentifier, validateAndRewriteUserSql } from '../../src/utils/sqlGuard.ts';
+import { generatePollinationsText, generatePollinationsImage } from '../pollinations.ts';
 
 const uploadStorage = multer.diskStorage({
   destination: (req, _file, cb) => {
@@ -38,19 +38,6 @@ const upload = multer({
   storage: uploadStorage,
   limits: { fileSize: 50 * 1024 * 1024 }, // 50 MB max single file
 });
-
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
 
 export function createAppsRouter() {
   const router = express.Router();
@@ -1455,48 +1442,48 @@ export function createAppsRouter() {
   });
 
   // ========================
-  // 14. SOUL AI (/ai/assist)
+  // 14. SOUL AI (/ai/assist & /ai/image — Pollinations Zero-Key Engine)
   // ========================
   router.post('/ai/assist', requireAuth, async (req: AuthedRequest, res) => {
-    const { mode, prompt, context } = req.body || {};
+    const { mode, prompt, context, model, history } = req.body || {};
     if (!prompt || !String(prompt).trim()) {
       res.status(400).json({ error: 'Prompt is required.' });
       return;
     }
-    const ai = getGeminiClient();
-    if (!ai) {
-      res.status(503).json({
-        error: 'SOUL AI requires a configured GEMINI_API_KEY on the server. Add GEMINI_API_KEY in Settings -> Secrets to enable live Gemini responses.',
-      });
-      return;
-    }
-
-    const modeInstructions: Record<string, string> = {
-      write: 'You are SOUL Writer Assistant. Produce crisp, well-structured prose or outlines ready to insert into a document.',
-      summarize: 'You are SOUL Summarizer. Provide concise executive bullet summaries and key takeaways.',
-      formula: 'You are SOUL Sheets Formula Specialist. Provide exact Excel/SOUL Sheets formulas using SUM, AVERAGE, COUNT, COUNTA, MAX, MIN, IF, AND, OR, ROUND, CONCAT, LEN, LEFT, RIGHT, TODAY, NOW with clear explanations.',
-      slides: 'You are SOUL Slides Architect. Generate structured slide-by-slide outlines with concise titles, bullets, and speaker notes.',
-      email: 'You are SOUL Mail Composer. Draft polished, clear professional emails with subject line and body.',
-      chat: 'You are SOUL AI, the integrated workspace assistant for Soumadip Orbit Universal Labs.',
-    };
-
-    const sysInst = modeInstructions[String(mode || 'chat')] || modeInstructions.chat;
-    const fullPrompt = context
-      ? `Context:\n${String(context).slice(0, 6000)}\n\nRequest:\n${String(prompt)}`
-      : String(prompt);
 
     try {
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: fullPrompt,
-        config: {
-          systemInstruction: sysInst,
-        },
+      const result = await generatePollinationsText({
+        mode: String(mode || 'chat'),
+        prompt: String(prompt),
+        context: context ? String(context) : '',
+        model: model ? String(model) : 'openai',
+        history: Array.isArray(history) ? history : [],
       });
-      res.json({ text: response.text || '' });
+      res.json(result);
     } catch (err) {
       res.status(502).json({
-        error: err instanceof Error ? err.message : 'Gemini request failed.',
+        error: err instanceof Error ? err.message : 'SOUL AI request failed.',
+      });
+    }
+  });
+
+  router.post('/ai/image', requireAuth, async (req: AuthedRequest, res) => {
+    const { prompt, width, height, model } = req.body || {};
+    if (!prompt || !String(prompt).trim()) {
+      res.status(400).json({ error: 'Image prompt is required.' });
+      return;
+    }
+    try {
+      const result = await generatePollinationsImage({
+        prompt: String(prompt),
+        width: width ? Number(width) : 1024,
+        height: height ? Number(height) : 768,
+        model: model ? String(model) : 'flux',
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Pollinations image generation failed.',
       });
     }
   });

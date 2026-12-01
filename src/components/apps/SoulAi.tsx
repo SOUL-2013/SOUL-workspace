@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   Send,
-  AlertTriangle,
   Copy,
   Check,
   FileText,
@@ -13,20 +12,36 @@ import {
   Calculator,
   Presentation,
   MessageSquarePlus,
+  Image as ImageIcon,
+  Download,
+  RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { SoulAppLogo } from '../common/SoulAppLogo';
 
-type AiMode = 'chat' | 'write' | 'summarize' | 'formula' | 'slides' | 'email';
+type AiMode = 'chat' | 'write' | 'summarize' | 'formula' | 'slides' | 'email' | 'image';
+type AiModel = 'openai' | 'mistral' | 'searchgpt' | 'gemini';
+
+interface ChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  mode: string;
+  provider?: string;
+  model?: string;
+  notice?: string;
+  imageDataUrl?: string | null;
+  imagePrompt?: string;
+}
 
 const MODES: Array<{ id: AiMode; label: string; shortLabel: string; placeholder: string; sample: string }> = [
   {
     id: 'chat',
     label: 'Auto Assistant',
     shortLabel: 'Auto',
-    placeholder: 'Message SOUL AI...',
-    sample: 'Suggest a 4-step sprint plan for launching SOUL Workspace across a 20-person team.',
+    placeholder: 'Ask SOUL AI anything (powered by Pollinations — no API key needed)...',
+    sample: 'Suggest a 4-step sprint plan for launching a product across a 20-person team.',
   },
   {
     id: 'write',
@@ -63,16 +78,24 @@ const MODES: Array<{ id: AiMode; label: string; shortLabel: string; placeholder:
     placeholder: 'Describe the recipient, tone, and purpose of your email...',
     sample: 'Write a polite follow-up email requesting feedback on our Q2 architecture proposal.',
   },
+  {
+    id: 'image',
+    label: 'Image Studio (Flux)',
+    shortLabel: 'Image',
+    placeholder: 'Describe an image or presentation illustration to generate with Pollinations...',
+    sample: 'Minimalist isometric blue architectural glass workspace in daylight, clean editorial style',
+  },
 ];
 
 export function SoulAi() {
   const { user, systemConfig } = useAuth();
   const [mode, setMode] = useState<AiMode>('chat');
+  const [model, setModel] = useState<AiModel>('openai');
   const [prompt, setPrompt] = useState('');
   const [context, setContext] = useState('');
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
-  const [messages, setMessages] = useState<Array<{ role: 'user' | 'assistant'; text: string; mode: string }>>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
@@ -85,15 +108,70 @@ export function SoulAi() {
     const chosenMode = overrideMode ?? mode;
     if (!activePrompt || loading) return;
     setError('');
+
+    const historySnapshot = messages
+      .filter((m) => !m.imageDataUrl)
+      .slice(-8)
+      .map((m) => ({ role: m.role, text: m.text }));
+
     setMessages((prev) => [...prev, { role: 'user', text: activePrompt, mode: chosenMode }]);
     if (!overridePrompt) setPrompt('');
     setLoading(true);
+
     try {
-      const res = await apiFetch<{ text: string }>('/api/ai/assist', {
-        method: 'POST',
-        body: JSON.stringify({ mode: chosenMode, prompt: activePrompt, context }),
-      });
-      setMessages((prev) => [...prev, { role: 'assistant', text: res.text, mode: chosenMode }]);
+      if (chosenMode === 'image') {
+        const res = await apiFetch<{
+          imageDataUrl: string | null;
+          endpointUrl: string;
+          provider: string;
+          notice?: string;
+        }>('/api/ai/image', {
+          method: 'POST',
+          body: JSON.stringify({ prompt: activePrompt, width: 1024, height: 768, model: 'flux' }),
+        });
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            text: res.imageDataUrl
+              ? `Generated image for: "${activePrompt}"`
+              : res.notice || 'Pollinations image queue is temporarily busy. Try regenerating in a few seconds.',
+            mode: 'image',
+            provider: res.provider,
+            model: 'flux',
+            notice: res.notice,
+            imageDataUrl: res.imageDataUrl,
+            imagePrompt: activePrompt,
+          },
+        ]);
+      } else {
+        const res = await apiFetch<{
+          text: string;
+          provider?: string;
+          model?: string;
+          notice?: string;
+        }>('/api/ai/assist', {
+          method: 'POST',
+          body: JSON.stringify({
+            mode: chosenMode,
+            prompt: activePrompt,
+            context,
+            model,
+            history: historySnapshot,
+          }),
+        });
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            text: res.text,
+            mode: chosenMode,
+            provider: res.provider || 'pollinations',
+            model: res.model || model,
+            notice: res.notice,
+          },
+        ]);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'SOUL AI request failed.');
     } finally {
@@ -159,14 +237,49 @@ export function SoulAi() {
     setTimeout(() => setSavedNotice(null), 2200);
   };
 
+  const saveToSlidesDeck = async (text: string, idx: number) => {
+    const blocks = text
+      .split(/\n(?=Slide\s+\d+:|#{1,2}\s)/i)
+      .map((b) => b.trim())
+      .filter(Boolean)
+      .slice(0, 8);
+    const slides = (blocks.length ? blocks : [text]).map((block, sIdx) => {
+      const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+      const heading = (lines[0] || `Slide ${sIdx + 1}`).replace(/^#+\s*/, '');
+      const body = lines.slice(1).join('\n') || 'Key talking points';
+      return {
+        id: crypto.randomUUID(),
+        layout: sIdx === 0 ? 'title' : 'content',
+        background: sIdx === 0 ? '#0f172a' : '#1e293b',
+        transition: 'fade',
+        notes: '',
+        elements: [
+          { id: crypto.randomUUID(), type: 'text', x: 70, y: 80, w: 740, h: 65, text: heading, fontSize: sIdx === 0 ? 34 : 26, color: '#ffffff', bold: true },
+          { id: crypto.randomUUID(), type: 'text', x: 70, y: 165, w: 740, h: 250, text: body, fontSize: 17, color: '#e2e8f0', bold: false },
+        ],
+      };
+    });
+    await apiFetch('/api/slides', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: `AI Deck (${new Date().toLocaleDateString()})`,
+        theme: 'cobalt',
+        slides,
+      }),
+    });
+    setSavedNotice({ idx, label: 'Created Slides Deck' });
+    setTimeout(() => setSavedNotice(null), 2200);
+  };
+
   const activeMode = MODES.find((m) => m.id === mode)!;
 
   const quickChips: Array<{ id: AiMode; label: string; icon: React.ComponentType<{ className?: string }>; prompt: string }> = [
     { id: 'chat', label: 'Explore', icon: Compass, prompt: MODES[0].sample },
-    { id: 'write', label: 'Draft', icon: PenLine, prompt: MODES[1].sample },
+    { id: 'write', label: 'Draft Doc', icon: PenLine, prompt: MODES[1].sample },
     { id: 'summarize', label: 'Summarize', icon: ListChecks, prompt: MODES[2].sample },
     { id: 'formula', label: 'Formulas', icon: Calculator, prompt: MODES[3].sample },
-    { id: 'slides', label: 'Slides', icon: Presentation, prompt: MODES[4].sample },
+    { id: 'slides', label: 'Slides Deck', icon: Presentation, prompt: MODES[4].sample },
+    { id: 'image', label: 'Generate Image', icon: ImageIcon, prompt: MODES[6].sample },
   ];
 
   const renderComposerCard = () => (
@@ -187,13 +300,13 @@ export function SoulAi() {
         placeholder={activeMode.placeholder}
         className="w-full px-2 py-1.5 bg-transparent text-sm resize-none focus:outline-none placeholder:text-slate-400"
       />
-      <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 relative">
+      <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 relative">
           <button
             type="button"
             aria-label="Attach workspace context"
             onClick={() => setAttachMenuOpen((v) => !v)}
-            className="w-8 h-8 rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-[#2B2B2B] flex items-center justify-center text-slate-600 dark:text-slate-300"
+            className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-[#2B2B2B] flex items-center justify-center text-slate-600 dark:text-slate-300"
           >
             <Plus className="w-4 h-4" />
           </button>
@@ -232,6 +345,22 @@ export function SoulAi() {
             ))}
           </select>
 
+          {mode !== 'image' && (
+            <select
+              aria-label="AI Engine"
+              value={model}
+              onChange={(e) => setModel(e.target.value as AiModel)}
+              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-[#F8F9FA] dark:bg-[#282828] text-xs font-medium focus:outline-none"
+            >
+              <option value="openai">Pollinations OpenAI (No Key)</option>
+              <option value="mistral">Pollinations Mistral</option>
+              <option value="searchgpt">Pollinations SearchGPT</option>
+              {systemConfig.capabilities.geminiConfigured && (
+                <option value="gemini">Gemini 2.5 Flash</option>
+              )}
+            </select>
+          )}
+
           {context && (
             <span className="text-[11px] font-medium text-[#0078D4] dark:text-blue-400 px-2">
               Context attached
@@ -243,10 +372,10 @@ export function SoulAi() {
           type="submit"
           disabled={loading || !prompt.trim()}
           aria-label="Send message"
-          className="px-3.5 py-1.5 rounded-full bg-[#0078D4] hover:bg-[#106EBE] disabled:opacity-45 text-white text-xs font-medium flex items-center gap-1.5 transition-colors"
+          className="px-4 py-1.5 rounded-lg bg-[#0078D4] hover:bg-[#106EBE] disabled:opacity-45 text-white text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
         >
-          <Send className="w-3.5 h-3.5" />
-          <span>{loading ? 'Thinking...' : 'Ask'}</span>
+          {mode === 'image' ? <ImageIcon className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
+          <span>{loading ? 'Generating...' : mode === 'image' ? 'Generate' : 'Ask'}</span>
         </button>
       </div>
     </form>
@@ -256,10 +385,13 @@ export function SoulAi() {
     <div className="flex-1 flex flex-col lg:flex-row min-h-0 bg-white dark:bg-[#141414]">
       {/* Copilot Left Navigation Rail */}
       <aside className="w-full lg:w-64 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-[#F8F9FA] dark:bg-[#1A1A1A] p-3.5 space-y-4 shrink-0 overflow-y-auto">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <SoulAppLogo id="ai" size={26} />
-            <span className="font-display text-sm font-semibold">SOUL AI</span>
+            <div className="min-w-0">
+              <span className="font-display text-sm font-semibold block leading-tight truncate">SOUL AI</span>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 block truncate">Pollinations · Active</span>
+            </div>
           </div>
           <button
             type="button"
@@ -269,10 +401,10 @@ export function SoulAi() {
               setPrompt('');
             }}
             title="New chat"
-            className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#242424] hover:border-[#0078D4] text-xs font-medium"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#242424] hover:border-[#0078D4] text-xs font-medium whitespace-nowrap shrink-0"
           >
             <MessageSquarePlus className="w-3.5 h-3.5" />
-            <span>New chat</span>
+            <span>New</span>
           </button>
         </div>
 
@@ -282,13 +414,14 @@ export function SoulAi() {
               key={m.id}
               type="button"
               onClick={() => setMode(m.id)}
-              className={`w-full text-left px-3 py-2 rounded-lg font-medium transition ${
+              className={`w-full text-left px-3 py-2 rounded-lg font-medium transition flex items-center justify-between ${
                 mode === m.id
-                  ? 'bg-[#EFF6FC] dark:bg-[#0078D4]/20 text-[#0078D4] dark:text-blue-300'
+                  ? 'bg-[#EFF6FC] dark:bg-[#0078D4]/20 text-[#0078D4] dark:text-blue-300 ring-1 ring-inset ring-blue-500/20'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-[#242424]'
               }`}
             >
-              {m.label}
+              <span>{m.label}</span>
+              {m.id === 'image' && <ImageIcon className="w-3.5 h-3.5 opacity-70" />}
             </button>
           ))}
         </nav>
@@ -334,25 +467,21 @@ export function SoulAi() {
 
       {/* Main Copilot Canvas */}
       <div className="flex-1 flex flex-col min-w-0">
-        {!systemConfig.capabilities.geminiConfigured && (
-          <div className="px-5 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900/70 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>GEMINI_API_KEY is not configured on the server yet. Requests will report a setup notice until configured.</span>
-          </div>
-        )}
-
         {messages.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center px-6 py-10 max-w-3xl w-full mx-auto space-y-6">
             <div className="flex flex-col items-center text-center gap-3">
               <SoulAppLogo id="ai" size={48} />
               <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-balance">
-                Hi {firstName}, what can I help you with?
+                Hi {firstName}, what can I help you build?
               </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#0078D4]" />
+                <span>Powered by Pollinations AI — ready to write, analyze, formulate, and generate images with zero API key setup.</span>
+              </p>
             </div>
 
             {renderComposerCard()}
 
-            {/* Video-Matched Quick Action Chips */}
             <div className="flex flex-wrap items-center justify-center gap-2">
               {quickChips.map((chip) => {
                 const ChipIcon = chip.icon;
@@ -364,7 +493,7 @@ export function SoulAi() {
                       setMode(chip.id);
                       setPrompt(chip.prompt);
                     }}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-slate-200 dark:border-slate-700/80 bg-[#F8F9FA] dark:bg-[#1F1F1F] hover:border-[#0078D4] hover:bg-white dark:hover:bg-[#282828] text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-[#F8F9FA] dark:bg-[#1F1F1F] hover:border-[#0078D4] hover:bg-white dark:hover:bg-[#282828] text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
                   >
                     <ChipIcon className="w-3.5 h-3.5 text-[#0078D4] dark:text-blue-400" />
                     <span>{chip.label}</span>
@@ -385,44 +514,93 @@ export function SoulAi() {
               {messages.map((m, i) => (
                 <div
                   key={i}
-                  className={`max-w-3xl mx-auto rounded-2xl p-4 text-sm ${
+                  className={`max-w-3xl mx-auto rounded-xl p-4 text-sm ${
                     m.role === 'user'
                       ? 'bg-[#0078D4] text-white'
                       : 'bg-[#F8F9FA] dark:bg-[#1F1F1F] border border-slate-200 dark:border-slate-800'
                   }`}
                 >
+                  {m.imageDataUrl && (
+                    <div className="mb-3 overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-900">
+                      <img
+                        src={m.imageDataUrl}
+                        alt={m.imagePrompt || 'Pollinations generated illustration'}
+                        className="w-full max-h-[380px] object-contain mx-auto"
+                      />
+                    </div>
+                  )}
                   <div className="whitespace-pre-wrap leading-relaxed">{m.text}</div>
+                  {m.notice && (
+                    <div className="mt-2.5 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/60 rounded-md px-2.5 py-1.5">
+                      {m.notice}
+                    </div>
+                  )}
                   {m.role === 'assistant' && (
-                    <div className="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(m.text);
-                          setCopiedIdx(i);
-                          setTimeout(() => setCopiedIdx(null), 1500);
-                        }}
-                        className="hover:text-[#0078D4] flex items-center gap-1"
-                      >
-                        {copiedIdx === i ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedIdx === i ? 'Copied' : 'Copy'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => saveToWriterDoc(m.text, i)}
-                        className="hover:text-[#185ABD] flex items-center gap-1"
-                      >
-                        <FileText className="w-3.5 h-3.5" /> Save to Writer Doc
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => saveToNote(m.text, i)}
-                        className="hover:text-[#7719AA] flex items-center gap-1"
-                      >
-                        <NotebookPen className="w-3.5 h-3.5" /> Save to Note
-                      </button>
-                      {savedNotice?.idx === i && (
-                        <span className="text-emerald-600 dark:text-emerald-400 font-medium">{savedNotice.label}</span>
-                      )}
+                    <div className="mt-3 pt-2.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                      <div className="flex flex-wrap items-center gap-3">
+                        {!m.imageDataUrl && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(m.text);
+                                setCopiedIdx(i);
+                                setTimeout(() => setCopiedIdx(null), 1500);
+                              }}
+                              className="hover:text-[#0078D4] flex items-center gap-1"
+                            >
+                              {copiedIdx === i ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                              <span>{copiedIdx === i ? 'Copied' : 'Copy'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => saveToWriterDoc(m.text, i)}
+                              className="hover:text-[#185ABD] flex items-center gap-1"
+                            >
+                              <FileText className="w-3.5 h-3.5" /> Save to Writer
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => saveToNote(m.text, i)}
+                              className="hover:text-[#7719AA] flex items-center gap-1"
+                            >
+                              <NotebookPen className="w-3.5 h-3.5" /> Save to Note
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => saveToSlidesDeck(m.text, i)}
+                              className="hover:text-[#C43E1C] flex items-center gap-1"
+                            >
+                              <Presentation className="w-3.5 h-3.5" /> Create Deck
+                            </button>
+                          </>
+                        )}
+                        {m.imageDataUrl && (
+                          <a
+                            href={m.imageDataUrl}
+                            download={`soul-ai-image-${i + 1}.png`}
+                            className="hover:text-[#0078D4] flex items-center gap-1 font-medium text-[#0078D4]"
+                          >
+                            <Download className="w-3.5 h-3.5" /> Download Image
+                          </a>
+                        )}
+                        {i > 0 && messages[i - 1]?.role === 'user' && (
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => submitPrompt(messages[i - 1].text, m.mode as AiMode)}
+                            className="hover:text-[#0078D4] flex items-center gap-1"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" /> Regenerate
+                          </button>
+                        )}
+                        {savedNotice?.idx === i && (
+                          <span className="text-emerald-600 dark:text-emerald-400 font-medium">{savedNotice.label}</span>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-mono opacity-75">
+                        {m.provider === 'gemini' ? 'Gemini' : 'Pollinations'} · {m.model || 'openai'}
+                      </span>
                     </div>
                   )}
                 </div>

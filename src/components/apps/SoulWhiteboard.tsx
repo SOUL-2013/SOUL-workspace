@@ -16,6 +16,7 @@ import {
   Eraser,
   Check,
   X,
+  Copy,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 
@@ -305,6 +306,52 @@ export function SoulWhiteboard() {
     persist(activeId, next);
   };
 
+  const duplicateSelectedElement = () => {
+    if (!selectedElement || !activeId) return;
+    const copy: BoardElement = {
+      ...selectedElement,
+      id: crypto.randomUUID(),
+      x: (selectedElement.x ?? 80) + 28,
+      y: (selectedElement.y ?? 80) + 28,
+      x1: selectedElement.x1 !== undefined ? selectedElement.x1 + 28 : undefined,
+      y1: selectedElement.y1 !== undefined ? selectedElement.y1 + 28 : undefined,
+      x2: selectedElement.x2 !== undefined ? selectedElement.x2 + 28 : undefined,
+      y2: selectedElement.y2 !== undefined ? selectedElement.y2 + 28 : undefined,
+    };
+    setSelectedId(copy.id);
+    persist(activeId, [...elements, copy]);
+  };
+
+  const applyCanvasTemplate = (preset: 'flowchart' | 'retro' | 'mindmap') => {
+    if (!activeId) return;
+    const templates: Record<typeof preset, BoardElement[]> = {
+      flowchart: [
+        { id: crypto.randomUUID(), type: 'rect', x: 60, y: 120, w: 160, h: 74, text: '1. Intake Brief', color: '#0078D4', strokeWidth: 2 },
+        { id: crypto.randomUUID(), type: 'arrow', x1: 220, y1: 157, x2: 295, y2: 157, color: '#0078D4', strokeWidth: 2.5 },
+        { id: crypto.randomUUID(), type: 'rect', x: 300, y: 120, w: 170, h: 74, text: '2. Architecture QA', color: '#107C41', strokeWidth: 2 },
+        { id: crypto.randomUUID(), type: 'arrow', x1: 470, y1: 157, x2: 545, y2: 157, color: '#107C41', strokeWidth: 2.5 },
+        { id: crypto.randomUUID(), type: 'rect', x: 550, y: 120, w: 160, h: 74, text: '3. Production Ship', color: '#7719AA', strokeWidth: 2 },
+      ],
+      retro: [
+        { id: crypto.randomUUID(), type: 'text', x: 60, y: 58, text: 'Went Well', color: '#107C41' },
+        { id: crypto.randomUUID(), type: 'text', x: 300, y: 58, text: 'Improve', color: '#C43E1C' },
+        { id: crypto.randomUUID(), type: 'text', x: 540, y: 58, text: 'Action Items', color: '#0078D4' },
+        { id: crypto.randomUUID(), type: 'sticky', x: 60, y: 80, w: 190, h: 118, text: 'Fast CI & clean releases', color: '#BBF7D0' },
+        { id: crypto.randomUUID(), type: 'sticky', x: 300, y: 80, w: 190, h: 118, text: 'Reduce API queue latency', color: '#FEF08A' },
+        { id: crypto.randomUUID(), type: 'sticky', x: 540, y: 80, w: 190, h: 118, text: 'Automate smoke suite', color: '#BFDBFE' },
+      ],
+      mindmap: [
+        { id: crypto.randomUUID(), type: 'circle', x: 300, y: 180, w: 170, h: 90, color: '#0078D4', strokeWidth: 2.5 },
+        { id: crypto.randomUUID(), type: 'text', x: 332, y: 230, text: 'Q3 Roadmap', color: '#0078D4' },
+        { id: crypto.randomUUID(), type: 'arrow', x1: 300, y1: 215, x2: 205, y2: 135, color: '#107C41', strokeWidth: 2 },
+        { id: crypto.randomUUID(), type: 'sticky', x: 60, y: 75, w: 150, h: 90, text: 'Core Reliability', color: '#BBF7D0' },
+        { id: crypto.randomUUID(), type: 'arrow', x1: 470, y1: 215, x2: 565, y2: 135, color: '#7719AA', strokeWidth: 2 },
+        { id: crypto.randomUUID(), type: 'sticky', x: 565, y: 75, w: 160, h: 90, text: 'Enterprise Auth', color: '#FBCFE8' },
+      ],
+    };
+    persist(activeId, [...elements, ...templates[preset]]);
+  };
+
   const exportSvg = () => {
     if (!svgRef.current) return;
     const xml = new XMLSerializer().serializeToString(svgRef.current);
@@ -423,9 +470,17 @@ export function SoulWhiteboard() {
           ))}
         </div>
 
-        <div className="pt-2 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 space-y-1">
-          <div>Elements: <span className="font-semibold tabular-nums">{elements.length}</span></div>
-          <div>Tip: Use Select to drag shapes & edit text.</div>
+        <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Starter Templates</div>
+          <div className="grid grid-cols-3 gap-1 text-[11px]">
+            <button type="button" onClick={() => applyCanvasTemplate('flowchart')} className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 truncate">Flow</button>
+            <button type="button" onClick={() => applyCanvasTemplate('retro')} className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 truncate">Retro</button>
+            <button type="button" onClick={() => applyCanvasTemplate('mindmap')} className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 truncate">Mindmap</button>
+          </div>
+          <div className="text-[11px] text-slate-500 space-y-0.5 pt-1">
+            <div>Elements: <span className="font-semibold tabular-nums">{elements.length}</span></div>
+            <div>Tip: Select to drag shapes & edit text.</div>
+          </div>
         </div>
       </aside>
 
@@ -620,6 +675,13 @@ export function SoulWhiteboard() {
                 ))}
               </div>
             )}
+            <button
+              type="button"
+              onClick={duplicateSelectedElement}
+              className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1"
+            >
+              <Copy className="w-3.5 h-3.5" /> Duplicate
+            </button>
             <button
               type="button"
               onClick={deleteSelectedElement}

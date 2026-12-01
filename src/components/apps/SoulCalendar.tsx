@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar as CalIcon, Plus, Trash2, Search, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { Calendar as CalIcon, Plus, Trash2, Search, ChevronLeft, ChevronRight, X, Download, Clock } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 
 interface CalEvent {
@@ -27,7 +27,7 @@ const CATEGORY_COLORS = [
 
 export function SoulCalendar() {
   const [events, setEvents] = useState<CalEvent[]>([]);
-  const [view, setView] = useState<'month' | 'week' | 'day'>('week');
+  const [view, setView] = useState<'month' | 'week' | 'day' | 'agenda'>('week');
   const [cursorDate, setCursorDate] = useState(new Date());
   const [search, setSearch] = useState('');
   const [colorFilter, setColorFilter] = useState('');
@@ -147,17 +147,112 @@ export function SoulCalendar() {
 
   const todayIso = new Date().toISOString().slice(0, 10);
 
+  const exportIcs = () => {
+    const fmt = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//SOUL WORKSPACE//Calendar//EN',
+      ...filtered.flatMap((ev) => [
+        'BEGIN:VEVENT',
+        `UID:${ev.id}@soul.workspace`,
+        `DTSTART:${fmt(ev.start_iso)}`,
+        `DTEND:${fmt(ev.end_iso)}`,
+        `SUMMARY:${ev.title.replace(/\n/g, ' ')}`,
+        `DESCRIPTION:${(ev.description || '').replace(/\n/g, '\\n')}`,
+        'END:VEVENT',
+      ]),
+      'END:VCALENDAR',
+    ];
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'soul-calendar.ics';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+
+  const quickFocusBlock = async () => {
+    const start = new Date();
+    start.setMinutes(0, 0, 0);
+    start.setHours(start.getHours() + 1);
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    await apiFetch('/api/calendar', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Deep Focus Block',
+        description: 'Protected focus session',
+        start_iso: start.toISOString(),
+        end_iso: end.toISOString(),
+        color: '#059669',
+        recurrence: 'none',
+        reminder_minutes: 10,
+        timezone,
+        attendees: [],
+      }),
+    });
+    loadEvents();
+  };
+
   return (
     <div className="flex-1 flex flex-col lg:flex-row min-h-0 bg-[#F3F4F6] dark:bg-[#0D1017]">
       {/* Outlook Calendar Sidebar */}
-      <aside className="w-full lg:w-56 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-4 space-y-4 shrink-0">
-        <button
-          type="button"
-          onClick={() => openNewEvent()}
-          className="w-full py-2 px-3 rounded-lg bg-[#0078D4] hover:bg-[#106EBE] text-white text-xs font-medium flex items-center justify-center gap-1.5 shadow-xs"
-        >
-          <Plus className="w-4 h-4" /> New Event
-        </button>
+      <aside className="w-full lg:w-60 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-4 space-y-4 shrink-0 overflow-y-auto">
+        <div className="space-y-2">
+          <button
+            type="button"
+            onClick={() => openNewEvent()}
+            className="w-full py-2 px-3 rounded-lg bg-[#0078D4] hover:bg-[#106EBE] text-white text-xs font-medium flex items-center justify-center gap-1.5 shadow-xs"
+          >
+            <Plus className="w-4 h-4" /> New Event
+          </button>
+          <button
+            type="button"
+            onClick={quickFocusBlock}
+            className="w-full py-1.5 px-3 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 text-xs font-medium flex items-center justify-center gap-1.5"
+          >
+            <Clock className="w-3.5 h-3.5" /> +1h Focus Block
+          </button>
+        </div>
+
+        {/* Mini Month Navigator */}
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-2.5 text-[11px]">
+          <div className="font-semibold text-center mb-2">
+            {cursorDate.toLocaleString('en-US', { month: 'short', year: 'numeric' })}
+          </div>
+          <div className="grid grid-cols-7 gap-0.5 text-center text-slate-400 mb-1">
+            {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, idx) => (
+              <span key={idx}>{d}</span>
+            ))}
+          </div>
+          <div className="grid grid-cols-7 gap-0.5 text-center tabular-nums">
+            {Array.from({ length: firstDay }, (_, i) => (
+              <span key={`m-e-${i}`} />
+            ))}
+            {Array.from({ length: daysInMonth }, (_, i) => {
+              const d = i + 1;
+              const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+              const isSelected = iso === cursorDate.toISOString().slice(0, 10);
+              const isToday = iso === todayIso;
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => setCursorDate(new Date(year, month, d))}
+                  className={`w-6 h-6 mx-auto rounded flex items-center justify-center ${
+                    isToday
+                      ? 'bg-[#0078D4] text-white font-bold'
+                      : isSelected
+                      ? 'bg-blue-100 dark:bg-blue-900/40 text-[#0078D4] font-semibold'
+                      : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {d}
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         <div className="space-y-1">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-1">
@@ -181,11 +276,18 @@ export function SoulCalendar() {
           ))}
         </div>
 
-        <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1 bg-slate-50/70 dark:bg-[#0D1017]/60">
+        <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-2 bg-slate-50/70 dark:bg-[#0D1017]/60">
           <div className="font-semibold flex items-center gap-1.5">
             <CalIcon className="w-3.5 h-3.5 text-[#0078D4]" /> Summary
           </div>
           <div className="text-slate-500 tabular-nums">{events.length} total scheduled events</div>
+          <button
+            type="button"
+            onClick={exportIcs}
+            className="w-full py-1.5 px-2 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#141821] hover:border-[#0078D4] flex items-center justify-center gap-1.5 text-[11px] font-medium"
+          >
+            <Download className="w-3.5 h-3.5" /> Export .ICS
+          </button>
         </div>
       </aside>
 
@@ -223,7 +325,7 @@ export function SoulCalendar() {
               <option value="Asia/Kolkata">India (IST)</option>
             </select>
             <div className="flex p-0.5 rounded-md bg-slate-200 dark:bg-[#141821] border border-slate-200 dark:border-slate-800">
-              {(['day', 'week', 'month'] as const).map((v) => (
+              {(['day', 'week', 'month', 'agenda'] as const).map((v) => (
                 <button key={v} type="button" onClick={() => setView(v)} className={`px-2.5 py-1 rounded capitalize ${view === v ? 'bg-white dark:bg-slate-800 font-semibold text-[#0078D4] dark:text-blue-400' : ''}`}>
                   {v}
                 </button>
@@ -374,6 +476,38 @@ export function SoulCalendar() {
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {view === 'agenda' && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] divide-y divide-slate-100 dark:divide-slate-800">
+            {filtered.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">No events match your active filters.</div>
+            ) : (
+              filtered.map((ev) => (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => openEditEvent(ev)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-left"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: ev.color }} />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">{ev.title}</div>
+                      {ev.description && <div className="text-[11px] text-slate-500 truncate">{ev.description}</div>}
+                    </div>
+                  </div>
+                  <div className="text-[11px] text-slate-500 tabular-nums shrink-0 text-right">
+                    <div>{new Date(ev.start_iso).toLocaleDateString()}</div>
+                    <div>
+                      {new Date(ev.start_iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} –{' '}
+                      {new Date(ev.end_iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </div>
+                  </div>
+                </button>
+              ))
+            )}
           </div>
         )}
       </div>

@@ -16,6 +16,8 @@ import {
   ListOrdered,
   BookOpen,
   Tag,
+  Download,
+  FileText,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 
@@ -221,7 +223,7 @@ export function SoulNotes() {
 
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
           {filtered.map((n) => (
-            <div key={n.id} className={`px-3.5 py-2.5 flex items-center justify-between gap-2 ${activeId === n.id ? 'bg-purple-50/70 dark:bg-purple-950/30 border-l-2 border-[#7719AA]' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'}`}>
+            <div key={n.id} className={`px-3.5 py-2.5 flex items-center justify-between gap-2 ${activeId === n.id ? 'bg-purple-50/90 dark:bg-purple-950/35 ring-1 ring-inset ring-purple-500/25' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'}`}>
               <button type="button" onClick={() => selectPage(n)} className="flex-1 text-left min-w-0">
                 <div className="text-xs font-semibold truncate">{n.title}</div>
                 <div className="text-[11px] text-slate-500 truncate">{n.notebook} · {n.section}</div>
@@ -270,6 +272,40 @@ export function SoulNotes() {
                     className={`w-4 h-4 rounded-full border ${pageTint === t.id ? 'ring-2 ring-[#7719AA]' : 'border-slate-300'} ${t.cls}`}
                   />
                 ))}
+                <button
+                  type="button"
+                  title="Export Markdown"
+                  onClick={() => {
+                    const plain = activeNote.content_html.replace(/<[^>]+>/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+                    const checklistMd = activeNote.checklist.map((c) => `- [${c.done ? 'x' : ' '}] ${c.text}`).join('\n');
+                    const md = `# ${activeNote.title}\n\n${plain}${checklistMd ? `\n\n## Checklist\n${checklistMd}` : ''}`;
+                    const blob = new Blob([md], { type: 'text/markdown' });
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `${activeNote.title || 'note'}.md`;
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                  }}
+                  className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-[#7719AA] text-[11px] font-medium flex items-center gap-1"
+                >
+                  <Download className="w-3 h-3" /> .md
+                </button>
+                <button
+                  type="button"
+                  title="Send copy to SOUL Writer"
+                  onClick={async () => {
+                    await apiFetch('/api/docs', {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        title: activeNote.title || 'Note Export',
+                        content_html: activeNote.content_html || '<p></p>',
+                      }),
+                    });
+                  }}
+                  className="px-2 py-1 rounded border border-slate-200 dark:border-slate-700 hover:border-[#185ABD] text-[11px] font-medium flex items-center gap-1"
+                >
+                  <FileText className="w-3 h-3 text-[#185ABD]" /> To Doc
+                </button>
                 <button
                   type="button"
                   aria-label="Favorite note"
@@ -321,9 +357,16 @@ export function SoulNotes() {
             </div>
 
             <div className="pt-3 border-t border-slate-200/70 dark:border-slate-800 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                <CheckSquare className="w-3.5 h-3.5 text-[#7719AA]" />
-                <span>Action Checklist</span>
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
+                <span className="flex items-center gap-2">
+                  <CheckSquare className="w-3.5 h-3.5 text-[#7719AA]" />
+                  <span>Action Checklist</span>
+                </span>
+                {activeNote.checklist.length > 0 && (
+                  <span className="text-[11px] font-mono text-slate-400 tabular-nums">
+                    {activeNote.checklist.filter((c) => c.done).length}/{activeNote.checklist.length} done
+                  </span>
+                )}
               </div>
               {activeNote.checklist.map((item) => (
                 <label key={item.id} className="flex items-center gap-2 text-sm cursor-pointer">

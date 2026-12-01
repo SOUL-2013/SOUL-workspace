@@ -14,6 +14,8 @@ import {
   Check,
   Sun,
   Moon,
+  Sparkles,
+  Send,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -41,6 +43,9 @@ export function DashboardHome({ onSelectApp, onOpenLauncher }: DashboardHomeProp
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [docFilter, setDocFilter] = useState<'all' | 'writer' | 'sheets' | 'slides'>('all');
+  const [quickAiPrompt, setQuickAiPrompt] = useState('');
+  const [quickAiReply, setQuickAiReply] = useState('');
+  const [quickAiBusy, setQuickAiBusy] = useState(false);
 
   const loadOverview = () => {
     apiFetch<OverviewPayload>('/api/workspace/overview')
@@ -113,6 +118,24 @@ export function DashboardHome({ onSelectApp, onOpenLauncher }: DashboardHomeProp
     (d) => docFilter === 'all' || d.app === docFilter
   );
 
+  const handleQuickAiAsk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!quickAiPrompt.trim() || quickAiBusy) return;
+    setQuickAiBusy(true);
+    setQuickAiReply('');
+    try {
+      const res = await apiFetch<{ text: string }>('/api/ai/assist', {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'chat', prompt: quickAiPrompt.trim() }),
+      });
+      setQuickAiReply(res.text);
+    } catch {
+      setQuickAiReply('Open SOUL AI for full multi-turn assistance and image generation.');
+    } finally {
+      setQuickAiBusy(false);
+    }
+  };
+
   return (
     <div className="flex-1 overflow-y-auto p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-7">
       {/* Microsoft 365 Style Welcome Header + Quick Templates */}
@@ -149,6 +172,46 @@ export function DashboardHome({ onSelectApp, onOpenLauncher }: DashboardHomeProp
             </button>
           </div>
         </div>
+
+        {/* Inline Pollinations AI Assistant Bar */}
+        <form onSubmit={handleQuickAiAsk} className="rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-[#F8FAFC] dark:bg-[#11151F] p-2.5 flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 pl-2 text-xs font-semibold text-[#0078D4] dark:text-blue-400 shrink-0">
+            <Sparkles className="w-4 h-4" />
+            <span>SOUL AI</span>
+          </div>
+          <input
+            type="text"
+            value={quickAiPrompt}
+            onChange={(e) => setQuickAiPrompt(e.target.value)}
+            placeholder="Ask Pollinations AI to draft a memo, formula, or meeting agenda..."
+            className="flex-1 min-w-[220px] px-3 py-1.5 bg-white dark:bg-[#161A24] rounded-lg border border-slate-200 dark:border-slate-700 text-xs focus:outline-none focus:ring-2 focus:ring-[#0078D4]/40"
+          />
+          <button
+            type="submit"
+            disabled={quickAiBusy || !quickAiPrompt.trim()}
+            className="px-3 py-1.5 rounded-lg bg-[#0078D4] hover:bg-[#106EBE] disabled:opacity-50 text-white text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>{quickAiBusy ? 'Thinking...' : 'Ask AI'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSelectApp('ai')}
+            className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#161A24] hover:border-[#0078D4] text-xs font-medium whitespace-nowrap shrink-0"
+          >
+            Open Studio
+          </button>
+        </form>
+
+        {quickAiReply && (
+          <div className="rounded-xl border border-blue-200/80 dark:border-blue-900/60 bg-blue-50/50 dark:bg-blue-950/25 p-3.5 text-xs space-y-2">
+            <div className="flex items-center justify-between font-semibold text-[#0078D4] dark:text-blue-300">
+              <span>Pollinations Response</span>
+              <button type="button" onClick={() => setQuickAiReply('')} className="text-slate-400 hover:text-slate-600">Dismiss</button>
+            </div>
+            <div className="whitespace-pre-wrap leading-relaxed text-slate-700 dark:text-slate-200">{quickAiReply}</div>
+          </div>
+        )}
 
         {/* Create from Template Strip */}
         <div>

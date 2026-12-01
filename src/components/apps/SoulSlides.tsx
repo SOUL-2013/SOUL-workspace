@@ -18,6 +18,7 @@ import {
   Bold,
   Layers,
   StickyNote,
+  LayoutGrid,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 
@@ -75,6 +76,7 @@ export function SoulSlides({ initialDeckId }: { initialDeckId?: string }) {
   const [presenting, setPresenting] = useState(false);
   const [showPresenterNotes, setShowPresenterNotes] = useState(true);
   const [transitionTick, setTransitionTick] = useState(0);
+  const [gridOverview, setGridOverview] = useState(false);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const dragStateRef = useRef<{
@@ -138,10 +140,59 @@ export function SoulSlides({ initialDeckId }: { initialDeckId?: string }) {
     if (saveNow) persist(title, theme, nextSlides);
   };
 
-  const handleCreateDeck = async () => {
+  const handleCreateDeck = async (preset?: 'blank' | 'pitch' | 'review') => {
+    const presetSlides: Slide[] | undefined =
+      preset === 'pitch'
+        ? [
+            {
+              id: crypto.randomUUID(),
+              layout: 'title',
+              background: '#0f172a',
+              transition: 'fade',
+              notes: 'Introduce the vision and target market.',
+              elements: [
+                { id: crypto.randomUUID(), type: 'text', x: 80, y: 150, w: 800, h: 80, text: 'Product Strategy Pitch', fontSize: 40, color: '#ffffff', bold: true },
+                { id: crypto.randomUUID(), type: 'text', x: 80, y: 245, w: 680, h: 48, text: 'Vision, Traction & Execution Plan', fontSize: 20, color: '#93c5fd' },
+              ],
+            },
+            {
+              id: crypto.randomUUID(),
+              layout: 'two_column',
+              background: '#0f172a',
+              transition: 'slide',
+              notes: 'Highlight key customer pain points and solution.',
+              elements: [
+                { id: crypto.randomUUID(), type: 'text', x: 70, y: 55, w: 820, h: 56, text: 'Problem & Opportunity', fontSize: 30, color: '#ffffff', bold: true },
+                { id: crypto.randomUUID(), type: 'text', x: 70, y: 135, w: 390, h: 260, text: 'Challenge\n• Fragmented tools\n• Manual reporting overhead', fontSize: 18, color: '#cbd5e1' },
+                { id: crypto.randomUUID(), type: 'text', x: 500, y: 135, w: 390, h: 260, text: 'Solution\n• Unified SOUL Workspace\n• Integrated AI & automation', fontSize: 18, color: '#cbd5e1' },
+              ],
+            },
+          ]
+        : preset === 'review'
+        ? [
+            {
+              id: crypto.randomUUID(),
+              layout: 'content',
+              background: '#0c4a6e',
+              transition: 'fade',
+              notes: 'Walk through quarterly metrics.',
+              elements: [
+                { id: crypto.randomUUID(), type: 'text', x: 70, y: 55, w: 820, h: 56, text: 'Quarterly Operations Review', fontSize: 32, color: '#ffffff', bold: true },
+                { id: crypto.randomUUID(), type: 'shape', shape: 'rect', x: 70, y: 145, w: 240, h: 130, fill: '#0284c7', text: '+38% Velocity', color: '#ffffff', fontSize: 22, bold: true },
+                { id: crypto.randomUUID(), type: 'shape', shape: 'rect', x: 350, y: 145, w: 240, h: 130, fill: '#059669', text: '99.95% Uptime', color: '#ffffff', fontSize: 22, bold: true },
+                { id: crypto.randomUUID(), type: 'shape', shape: 'rect', x: 630, y: 145, w: 240, h: 130, fill: '#4f46e5', text: '14 Launches', color: '#ffffff', fontSize: 22, bold: true },
+              ],
+            },
+          ]
+        : undefined;
+
+    const titleMap = { blank: 'Untitled Presentation', pitch: 'Strategy Pitch Deck', review: 'Quarterly Review' };
     const res = await apiFetch<{ presentation: Deck }>('/api/slides', {
       method: 'POST',
-      body: JSON.stringify({ title: 'Untitled Presentation' }),
+      body: JSON.stringify({
+        title: titleMap[preset || 'blank'],
+        slides: presetSlides,
+      }),
     });
     setDecks((prev) => [res.presentation, ...prev]);
     openDeck(res.presentation);
@@ -346,14 +397,14 @@ export function SoulSlides({ initialDeckId }: { initialDeckId?: string }) {
               Decks
             </span>
           </div>
-          <button type="button" onClick={handleCreateDeck} className="px-2.5 py-1 rounded bg-[#C43E1C] hover:bg-[#A63315] text-white text-xs font-medium flex items-center gap-1">
+          <button type="button" onClick={() => handleCreateDeck('blank')} className="px-2.5 py-1 rounded bg-[#C43E1C] hover:bg-[#A63315] text-white text-xs font-medium flex items-center gap-1">
             <Plus className="w-3.5 h-3.5" /> New
           </button>
         </div>
 
         <div className="max-h-36 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border-b border-slate-200 dark:border-slate-800">
           {decks.map((d) => (
-            <div key={d.id} className={`px-3 py-2 flex items-center justify-between ${activeId === d.id ? 'bg-orange-50/80 dark:bg-orange-950/30 border-l-2 border-[#C43E1C]' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'}`}>
+            <div key={d.id} className={`px-3 py-2 flex items-center justify-between ${activeId === d.id ? 'bg-orange-50/90 dark:bg-orange-950/35 ring-1 ring-inset ring-orange-500/25' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'}`}>
               <button type="button" onClick={() => openDeck(d)} className="flex items-center gap-2 text-xs font-semibold truncate flex-1 text-left">
                 <Presentation className="w-3.5 h-3.5 text-[#C43E1C] dark:text-orange-400 shrink-0" />
                 <span className="truncate">{d.title}</span>
@@ -400,13 +451,21 @@ export function SoulSlides({ initialDeckId }: { initialDeckId?: string }) {
       {/* Canvas & Inspector */}
       <div className="flex-1 flex flex-col min-w-0">
         {!activeId || !currentSlide ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-8">
-            <div className="w-12 h-12 rounded-xl bg-[#C43E1C] text-white flex items-center justify-center mb-3">
+          <div className="flex-1 flex flex-col items-center justify-center p-8 space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-[#C43E1C] text-white flex items-center justify-center">
               <Presentation className="w-6 h-6" />
             </div>
-            <button type="button" onClick={handleCreateDeck} className="px-4 py-2 rounded-lg bg-[#C43E1C] text-white text-xs font-medium">
-              Create Presentation
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button type="button" onClick={() => handleCreateDeck('blank')} className="px-4 py-2 rounded-lg bg-[#C43E1C] text-white text-xs font-medium">
+                Blank Presentation
+              </button>
+              <button type="button" onClick={() => handleCreateDeck('pitch')} className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#141821] text-xs font-medium">
+                Pitch Deck Template
+              </button>
+              <button type="button" onClick={() => handleCreateDeck('review')} className="px-4 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#141821] text-xs font-medium">
+                Quarterly Review Template
+              </button>
+            </div>
           </div>
         ) : (
           <>
@@ -423,6 +482,13 @@ export function SoulSlides({ initialDeckId }: { initialDeckId?: string }) {
                 className="font-display font-semibold text-sm bg-transparent border-b border-transparent focus:border-[#C43E1C] focus:outline-none px-1"
               />
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setGridOverview((v) => !v)}
+                  className={`px-2.5 py-1 rounded border flex items-center gap-1 ${gridOverview ? 'border-[#C43E1C] text-[#C43E1C]' : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" /> Grid
+                </button>
                 <button type="button" onClick={exportPdf} className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1">
                   <Download className="w-3.5 h-3.5" /> PDF
                 </button>
@@ -486,6 +552,17 @@ export function SoulSlides({ initialDeckId }: { initialDeckId?: string }) {
                     <button type="button" onClick={() => addElement('shape', 'rect')} className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1"><Square className="w-3.5 h-3.5 text-[#0078D4]" /> Rectangle</button>
                     <button type="button" onClick={() => addElement('shape', 'circle')} className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">Circle</button>
                     <button type="button" onClick={() => addElement('image')} className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1"><ImageIcon className="w-3.5 h-3.5 text-emerald-600" /> Picture</button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const kpi: SlideElement = { id: crypto.randomUUID(), type: 'shape', shape: 'rect', x: 120, y: 150, w: 230, h: 120, fill: '#059669', text: '+42% YoY Growth', color: '#ffffff', fontSize: 20, bold: true };
+                        updateSlides(slides.map((s, i) => (i === slideIdx ? { ...s, elements: [...s.elements, kpi] } : s)));
+                        setSelectedElId(kpi.id);
+                      }}
+                      className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      + KPI Card
+                    </button>
                   </>
                 )}
 
@@ -550,6 +627,29 @@ export function SoulSlides({ initialDeckId }: { initialDeckId?: string }) {
 
             {/* Slide Stage + Element Inspector */}
             <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
+              {gridOverview ? (
+                <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 content-start">
+                  {slides.map((s, idx) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => { setSlideIdx(idx); setGridOverview(false); }}
+                      className={`text-left rounded-xl border p-3 space-y-2 transition ${idx === slideIdx ? 'border-[#C43E1C] ring-2 ring-[#C43E1C]/20' : 'border-slate-200 dark:border-slate-800 hover:border-slate-400'}`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-mono text-slate-400">
+                        <span>Slide {idx + 1}</span>
+                        <span>{s.elements.length} elements</span>
+                      </div>
+                      <div
+                        className="aspect-video rounded-lg p-4 overflow-hidden text-xs font-semibold"
+                        style={{ backgroundColor: s.background, color: s.background === '#ffffff' ? '#0f172a' : '#ffffff' }}
+                      >
+                        {s.elements[0]?.text || 'Blank Slide'}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
               <div className="flex-1 overflow-auto p-6 flex flex-col items-center justify-center gap-4">
                 <div
                   ref={stageRef}
@@ -605,6 +705,7 @@ export function SoulSlides({ initialDeckId }: { initialDeckId?: string }) {
                   />
                 </div>
               </div>
+              )}
 
               {selectedEl && (
                 <div className="w-full lg:w-68 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-4 space-y-3 text-xs overflow-y-auto shrink-0">

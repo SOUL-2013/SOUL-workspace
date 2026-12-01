@@ -842,7 +842,9 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
     }
     const sum = nums.reduce((a, b) => a + b, 0);
     const avg = nums.length ? sum / nums.length : 0;
-    return { count: nonEmpty, numCount: nums.length, sum, avg };
+    const min = nums.length ? Math.min(...nums) : 0;
+    const max = nums.length ? Math.max(...nums) : 0;
+    return { count: nonEmpty, numCount: nums.length, sum, avg, min, max };
   }, [selectedRefs, evaluated]);
 
   // Chart series
@@ -906,7 +908,7 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
               key={wb.id}
               className={`px-3 py-2.5 flex items-center justify-between gap-2 ${
                 !showPortal && activeId === wb.id
-                  ? 'bg-emerald-50/80 dark:bg-emerald-950/30 border-l-2 border-[#107C41]'
+                  ? 'bg-emerald-50/80 dark:bg-emerald-950/30 ring-1 ring-inset ring-emerald-500/25'
                   : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
               }`}
             >
@@ -1285,6 +1287,40 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
                 placeholder="Enter value or formula e.g. =SUM(B2:B4)"
                 className="flex-1 min-w-[140px] px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1017] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-[#107C41]"
               />
+              <div className="flex items-center gap-1 text-[11px] shrink-0">
+                {[
+                  { label: 'SUM', fn: '=SUM(B2:B4)' },
+                  { label: 'AVG', fn: '=AVERAGE(B2:B4)' },
+                  { label: 'MIN', fn: '=MIN(B2:B4)' },
+                  { label: 'MAX', fn: '=MAX(B2:B4)' },
+                  { label: 'IF', fn: '=IF(B2>0,"Yes","No")' },
+                ].map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    title={`Insert ${chip.fn} into ${selectedCell}`}
+                    onClick={() => {
+                      setFormulaInput(chip.fn);
+                      commitSheets((prev) =>
+                        prev.map((s, idx) =>
+                          idx !== activeSheetIdx
+                            ? s
+                            : {
+                                ...s,
+                                cells: {
+                                  ...s.cells,
+                                  [selectedCell]: { ...(s.cells[selectedCell] || { raw: '' }), raw: chip.fn },
+                                },
+                              }
+                        )
+                      );
+                    }}
+                    className="px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D1017] hover:border-[#107C41] hover:text-[#107C41] font-mono"
+                  >
+                    ={chip.label}
+                  </button>
+                ))}
+              </div>
               <input
                 type="search"
                 value={filterText}
@@ -1594,6 +1630,8 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
                 <span>Count: {selectionStats.count}</span>
                 {selectionStats.numCount > 0 && (
                   <>
+                    <span>Min: {selectionStats.min.toLocaleString()}</span>
+                    <span>Max: {selectionStats.max.toLocaleString()}</span>
                     <span>Avg: {selectionStats.avg.toFixed(2)}</span>
                     <span className="font-semibold text-slate-700 dark:text-slate-200">
                       Sum: {selectionStats.sum.toLocaleString()}

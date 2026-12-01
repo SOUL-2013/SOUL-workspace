@@ -442,6 +442,29 @@ export function createAuthRouter(): Router {
     res.json({ token, user, ...extras });
   });
 
+  router.post('/guest', (req, res) => {
+    const suffix = crypto.randomBytes(4).toString('hex');
+    const id = crypto.randomUUID();
+    const cleanEmail = `guest_${suffix}@workspace.local`;
+    const cleanUsername = `guest_${suffix}`;
+    const displayName = 'Guest Workspace';
+    const now = new Date().toISOString();
+    const passwordHash = hashPassword(crypto.randomBytes(24).toString('hex'));
+
+    db.prepare(
+      `INSERT INTO users (id, email, username, display_name, password_hash, role, status, email_verified, storage_quota_bytes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, 'Guest', 'active', 1, ?, ?, ?)`
+    ).run(id, cleanEmail, cleanUsername, displayName, passwordHash, getStorageQuotaBytes(), now, now);
+
+    seedStarterWorkspaceForUser(id, displayName, cleanEmail);
+    logAudit(id, cleanEmail, 'GUEST_SESSION_CREATED', 'user', id, { role: 'Guest' });
+
+    const token = createSession(req, res, id);
+    const userRow = db.prepare(`SELECT * FROM users WHERE id = ?`).get(id) as Record<string, unknown>;
+    const extras = getUserPreferencesAndStorage(id);
+    res.status(201).json({ token, user: mapUserRow(userRow), ...extras });
+  });
+
   router.post('/logout', requireAuth, (req: AuthedRequest, res) => {
     if (req.sessionId) {
       db.prepare(`DELETE FROM sessions WHERE id = ?`).run(req.sessionId);

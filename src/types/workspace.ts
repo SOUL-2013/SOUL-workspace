@@ -59,6 +59,7 @@ export interface SystemConfig {
   workspaceName: string;
   disabledApps: AppId[];
   capabilities: {
+    pollinationsEnabled?: boolean;
     geminiConfigured: boolean;
     smtpConfigured: boolean;
     supabaseConfigured: boolean;

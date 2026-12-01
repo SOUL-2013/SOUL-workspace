@@ -187,6 +187,15 @@ export function SoulDatabase() {
     a.click();
   };
 
+  const handleExportJson = () => {
+    if (!currentTableObj || rows.length === 0) return;
+    const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${activeTable}.json`;
+    a.click();
+  };
+
   const numericSummaries = useMemo(() => {
     if (!currentTableObj || rows.length === 0) return [];
     return currentTableObj.columns
@@ -422,6 +431,9 @@ export function SoulDatabase() {
                   <button type="button" onClick={handleExportCsv} className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs flex items-center gap-1">
                     <Download className="w-3.5 h-3.5" /> CSV
                   </button>
+                  <button type="button" onClick={handleExportJson} className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs flex items-center gap-1">
+                    <Download className="w-3.5 h-3.5" /> JSON
+                  </button>
                 </form>
 
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] overflow-x-auto">
@@ -519,7 +531,10 @@ export function SoulDatabase() {
                         <button type="button" onClick={() => setSqlText(`SELECT * FROM ${activeTable} LIMIT 50`)} className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-mono">SELECT *</button>
                         <button type="button" onClick={() => setSqlText(`SELECT COUNT(*) AS total_rows FROM ${activeTable}`)} className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-mono">COUNT(*)</button>
                         {currentTableObj?.columns[1] && (
-                          <button type="button" onClick={() => setSqlText(`SELECT ${currentTableObj.columns[1].name}, COUNT(*) AS cnt FROM ${activeTable} GROUP BY ${currentTableObj.columns[1].name}`)} className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-mono">GROUP BY</button>
+                          <>
+                            <button type="button" onClick={() => setSqlText(`SELECT ${currentTableObj.columns[1].name}, COUNT(*) AS cnt FROM ${activeTable} GROUP BY ${currentTableObj.columns[1].name}`)} className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-mono">GROUP BY</button>
+                            <button type="button" onClick={() => setSqlText(`SELECT * FROM ${activeTable} ORDER BY ${currentTableObj.columns[1].name} ASC LIMIT 25`)} className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-mono">ORDER BY</button>
+                          </>
                         )}
                       </>
                     )}

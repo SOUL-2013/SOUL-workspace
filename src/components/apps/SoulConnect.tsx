@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Hash, MessageSquare, Plus, Send, Search, Video, Paperclip, Pin, X, FileText } from 'lucide-react';
+import { Hash, MessageSquare, Plus, Send, Search, Video, Paperclip, Pin, X, FileText, Reply, Code } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 
 interface Channel {
@@ -48,6 +48,7 @@ export function SoulConnect() {
   const [pinnedIds, setPinnedIds] = useState<string[]>([]);
   const [search, setSearch] = useState('');
   const [meetingNotice, setMeetingNotice] = useState('');
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
 
   const loadConnect = async () => {
     const res = await apiFetch<{ channels: Channel[]; messages: Message[]; members: Member[] }>('/api/connect');
@@ -79,17 +80,21 @@ export function SoulConnect() {
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeChanId || !messageText.trim()) return;
+    const composedBody = replyingTo
+      ? `> @${replyingTo.sender_name}: "${replyingTo.body.slice(0, 90)}${replyingTo.body.length > 90 ? '...' : ''}"\n${messageText}`
+      : messageText;
     const res = await apiFetch<{ message: Message }>('/api/connect/messages', {
       method: 'POST',
       body: JSON.stringify({
         channel_id: activeChanId,
-        body: messageText,
+        body: composedBody,
         attachment_name: attachmentName,
       }),
     });
     setMessages((prev) => [...prev, res.message]);
     setMessageText('');
     setAttachmentName('');
+    setReplyingTo(null);
   };
 
   const openDrivePicker = async () => {
@@ -288,12 +293,15 @@ export function SoulConnect() {
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="text-slate-400 tabular-nums">{new Date(msg.created_at).toLocaleTimeString()}</span>
+                          <button type="button" aria-label="Reply to message" onClick={() => setReplyingTo(msg)} className="p-1 rounded text-slate-400 hover:text-[#4B53BC]">
+                            <Reply className="w-3 h-3" />
+                          </button>
                           <button type="button" aria-label="Pin message" onClick={() => togglePin(msg.id)} className={`p-1 rounded ${isPinned ? 'text-[#4B53BC]' : 'text-slate-400 hover:text-slate-700'}`}>
                             <Pin className="w-3 h-3" />
                           </button>
                         </div>
                       </div>
-                      <div className="text-sm">{msg.body}</div>
+                      <div className="text-sm whitespace-pre-wrap">{msg.body}</div>
                       {msg.attachment_name && (
                         <div className="mt-1 text-xs text-[#4B53BC] dark:text-indigo-400 flex items-center gap-1">
                           <Paperclip className="w-3 h-3" /> {msg.attachment_name}
@@ -350,25 +358,52 @@ export function SoulConnect() {
               </div>
             )}
 
-            <form onSubmit={handleSendMessage} className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] flex items-center gap-2">
-              <input
-                type="text"
-                value={messageText}
-                onChange={(e) => setMessageText(e.target.value)}
-                placeholder={`Message ${activeChan?.name || 'channel'}...`}
-                className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017] text-sm"
-              />
-              <button
-                type="button"
-                aria-label="Attach Drive file"
-                onClick={openDrivePicker}
-                className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <Paperclip className="w-4 h-4" />
-              </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-[#4B53BC] hover:bg-[#3F46A6] text-white text-xs font-medium flex items-center gap-1.5">
-                <Send className="w-3.5 h-3.5" /> Send
-              </button>
+            {replyingTo && (
+              <div className="px-4 py-1.5 border-t border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#181C26] flex items-center justify-between text-xs">
+                <span className="truncate text-slate-600 dark:text-slate-300">
+                  Replying to <strong>{replyingTo.sender_name}</strong>: &ldquo;{replyingTo.body.slice(0, 70)}&rdquo;
+                </span>
+                <button type="button" aria-label="Cancel reply" onClick={() => setReplyingTo(null)}><X className="w-3.5 h-3.5" /></button>
+              </div>
+            )}
+
+            <form onSubmit={handleSendMessage} className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setMessageText((p) => (p ? `${p}\n` : '') + 'Daily Standup — Done: ... | Next: ... | Blockers: None')}
+                  className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500"
+                >
+                  + Standup
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMessageText((p) => `${p}\`\`\`\n// snippet\n\`\`\``)}
+                  className="px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 flex items-center gap-1"
+                >
+                  <Code className="w-3 h-3" /> Code Block
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={messageText}
+                  onChange={(e) => setMessageText(e.target.value)}
+                  placeholder={`Message ${activeChan?.name || 'channel'}...`}
+                  className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017] text-sm"
+                />
+                <button
+                  type="button"
+                  aria-label="Attach Drive file"
+                  onClick={openDrivePicker}
+                  className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Paperclip className="w-4 h-4" />
+                </button>
+                <button type="submit" className="px-4 py-2 rounded-lg bg-[#4B53BC] hover:bg-[#3F46A6] text-white text-xs font-medium flex items-center gap-1.5">
+                  <Send className="w-3.5 h-3.5" /> Send
+                </button>
+              </div>
             </form>
           </>
         )}

@@ -161,6 +161,26 @@ export function SoulPdf() {
     a.click();
   };
 
+  const handleExportSummaryPdf = () => {
+    if (!pdfDoc) return;
+    const doc = new jsPDF({ unit: 'pt', format: 'letter' });
+    doc.setFontSize(16);
+    doc.text(`Extracted Summary — ${fileName || 'PDF Document'}`, 44, 52);
+    doc.setFontSize(10);
+    doc.text(`Page ${pageNum} of ${numPages}`, 44, 70);
+    doc.setFontSize(11);
+    const wrapped = doc.splitTextToSize(extractedText || 'No selectable text on this page.', 520);
+    doc.text(wrapped, 44, 96);
+    doc.save(`${(fileName || 'document').replace(/\.pdf$/i, '')}-summary-p${pageNum}.pdf`);
+  };
+
+  const jumpMatch = (dir: -1 | 1) => {
+    if (searchMatches.length === 0) return;
+    const idx = searchMatches.indexOf(pageNum);
+    const nextIdx = idx === -1 ? 0 : (idx + dir + searchMatches.length) % searchMatches.length;
+    setPageNum(searchMatches[nextIdx]);
+  };
+
   return (
     <div className="flex-1 flex flex-col lg:flex-row min-h-0 bg-[#F3F4F6] dark:bg-[#0D1017]">
       <aside className="w-full lg:w-64 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-4 space-y-4 no-print shrink-0 overflow-y-auto">
@@ -245,7 +265,17 @@ export function SoulPdf() {
                     <Search className="w-3.5 h-3.5" />
                   </button>
                   {searchMatches.length > 0 && (
-                    <span className="text-[11px] text-[#0078D4] font-medium">Pages: {searchMatches.join(', ')}</span>
+                    <div className="flex items-center gap-1">
+                      <span className="text-[11px] text-[#0078D4] font-medium tabular-nums">
+                        {searchMatches.length} match{searchMatches.length === 1 ? '' : 'es'}
+                      </span>
+                      <button type="button" onClick={() => jumpMatch(-1)} aria-label="Previous match" className="p-1 rounded border border-slate-300 dark:border-slate-700">
+                        <ChevronLeft className="w-3 h-3" />
+                      </button>
+                      <button type="button" onClick={() => jumpMatch(1)} aria-label="Next match" className="p-1 rounded border border-slate-300 dark:border-slate-700">
+                        <ChevronRight className="w-3 h-3" />
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -286,6 +316,9 @@ export function SoulPdf() {
                 </button>
                 <button type="button" onClick={handleDownload} className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 flex items-center gap-1 whitespace-nowrap shrink-0">
                   <Download className="w-3.5 h-3.5" /> Download
+                </button>
+                <button type="button" onClick={handleExportSummaryPdf} className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 flex items-center gap-1 whitespace-nowrap shrink-0">
+                  <FileText className="w-3.5 h-3.5" /> Summary PDF
                 </button>
                 <button type="button" onClick={() => window.print()} className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 flex items-center gap-1 whitespace-nowrap shrink-0">
                   <Printer className="w-3.5 h-3.5" /> Print

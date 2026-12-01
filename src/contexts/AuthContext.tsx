@@ -14,6 +14,7 @@ interface AuthContextValue {
   login: (identifier: string, password: string) => Promise<void>;
   register: (data: { email: string; username: string; displayName: string; password: string }) => Promise<{ verificationPendingToken?: string }>;
   bootstrapAdmin: (data: { email: string; username: string; displayName: string; password: string }) => Promise<void>;
+  enterGuestWorkspace: () => Promise<void>;
   logout: (skipRemote?: boolean) => Promise<void>;
   updatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
   recordAppOpen: (appId: AppId) => void;
@@ -38,6 +39,7 @@ const DEFAULT_SYSTEM: SystemConfig = {
   workspaceName: 'Soumadip Orbit Universal Labs',
   disabledApps: [],
   capabilities: {
+    pollinationsEnabled: true,
     geminiConfigured: false,
     smtpConfigured: false,
     supabaseConfigured: false,
@@ -158,6 +160,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     applyAuthSessionPayload(res);
   };
 
+  const enterGuestWorkspace = async () => {
+    const res = await apiFetch<{
+      token: string;
+      user: SoulUser;
+      preferences?: UserPreferences;
+      storage?: StorageSummary;
+    }>('/api/auth/guest', {
+      method: 'POST',
+    });
+    applyAuthSessionPayload(res);
+  };
+
   const logout = async (skipRemote = false) => {
     if (!skipRemote) {
       try {
@@ -207,6 +221,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         login,
         register,
         bootstrapAdmin,
+        enterGuestWorkspace,
         logout,
         updatePreferences,
         recordAppOpen,

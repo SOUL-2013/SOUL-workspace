@@ -17,6 +17,7 @@ export function createWorkspaceRouter() {
       workspaceName: nameRow?.value || 'Soumadip Orbit Universal Labs',
       disabledApps: disabledRow ? JSON.parse(disabledRow.value) : [],
       capabilities: {
+        pollinationsEnabled: true,
         geminiConfigured: Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'),
         smtpConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER),
         supabaseConfigured: Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY),

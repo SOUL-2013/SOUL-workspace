@@ -45,6 +45,8 @@ import {
   X,
   Home,
   Sparkles,
+  ListTree,
+  CalendarClock,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { SoulAppLogo } from '../common/SoulAppLogo';
@@ -207,6 +209,7 @@ export function SoulWriter({ initialDocId }: { initialDocId?: string }) {
 
   const [findTerm, setFindTerm] = useState('');
   const [replaceTerm, setReplaceTerm] = useState('');
+  const [showOutline, setShowOutline] = useState(false);
 
   const saveTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -422,6 +425,19 @@ export function SoulWriter({ initialDocId }: { initialDocId?: string }) {
   const plainText = editor?.getText() || '';
   const liveWordCount = plainText.trim() ? plainText.trim().split(/\s+/).length : 0;
   const liveCharCount = plainText.length;
+  const readingMinutes = Math.max(1, Math.ceil(liveWordCount / 220));
+
+  const headings = (() => {
+    const html = editor?.getHTML() || '';
+    const matches: Array<{ level: number; text: string }> = [];
+    const regex = /<h([1-3])[^>]*>(.*?)<\/h\1>/gi;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(html)) !== null) {
+      const clean = m[2].replace(/<[^>]+>/g, '').trim();
+      if (clean) matches.push({ level: Number(m[1]), text: clean });
+    }
+    return matches;
+  })();
 
   const paddingClass =
     margins === 'narrow' ? 'px-6 sm:px-8 py-7' : margins === 'wide' ? 'px-12 sm:px-20 py-14' : 'px-8 sm:px-14 py-10';
@@ -489,7 +505,7 @@ export function SoulWriter({ initialDocId }: { initialDocId?: string }) {
                 key={doc.id}
                 className={`px-3 py-2.5 flex items-center justify-between gap-2 transition-colors ${
                   activeId === doc.id && !showPortal
-                    ? 'bg-[#EFF6FC] dark:bg-blue-950/30 border-l-2 border-[#185ABD]'
+                    ? 'bg-[#EFF6FC] dark:bg-blue-950/30 ring-1 ring-inset ring-blue-500/25'
                     : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
                 }`}
               >
@@ -771,6 +787,17 @@ export function SoulWriter({ initialDocId }: { initialDocId?: string }) {
                 </button>
                 <button
                   type="button"
+                  onClick={() => setShowOutline((v) => !v)}
+                  className={`px-2.5 py-1 rounded border flex items-center gap-1 whitespace-nowrap ${
+                    showOutline
+                      ? 'border-[#185ABD] bg-[#EFF6FC] text-[#185ABD] dark:bg-blue-950/40 dark:text-blue-300'
+                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <ListTree className="w-3.5 h-3.5" /> Outline
+                </button>
+                <button
+                  type="button"
                   onClick={() => window.print()}
                   className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 whitespace-nowrap"
                 >
@@ -991,6 +1018,32 @@ export function SoulWriter({ initialDocId }: { initialDocId?: string }) {
                     >
                       <Minus className="w-3.5 h-3.5" /> Divider
                     </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        editor
+                          ?.chain()
+                          .focus()
+                          .insertContent(`<blockquote><strong>Key Note:</strong> Summarize critical guidance or decision owner here.</blockquote>`)
+                          .run()
+                      }
+                      className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5"
+                    >
+                      <Quote className="w-3.5 h-3.5 text-[#185ABD]" /> Callout
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        editor
+                          ?.chain()
+                          .focus()
+                          .insertContent(`${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} `)
+                          .run()
+                      }
+                      className="px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5"
+                    >
+                      <CalendarClock className="w-3.5 h-3.5 text-[#185ABD]" /> Date Stamp
+                    </button>
                   </>
                 )}
 
@@ -1135,34 +1188,60 @@ export function SoulWriter({ initialDocId }: { initialDocId?: string }) {
               </div>
             </div>
 
-            {/* Word Document Paper Canvas */}
-            <div className="flex-1 overflow-y-auto p-6 lg:p-10 bg-[#ECEEF2] dark:bg-[#0B0E14]">
-              <div
-                style={{
-                  fontFamily,
-                  fontSize,
-                  transform: `scale(${zoom / 100})`,
-                  transformOrigin: 'top center',
-                }}
-                className={`mx-auto rounded-md shadow-md border flex flex-col justify-between min-h-[820px] transition-colors ${paddingClass} ${
-                  pageSize === 'a4' ? 'max-w-[794px]' : 'max-w-[816px]'
-                } ${
-                  whitePaper
-                    ? 'bg-white text-slate-900 border-slate-200'
-                    : 'bg-[#161A24] text-slate-100 border-slate-800'
-                }`}
-              >
-                {headerText && (
-                  <div className="pb-4 mb-4 border-b border-slate-200/70 dark:border-slate-800 text-xs opacity-60">
-                    {headerText}
+            {/* Word Document Paper Canvas + Optional Heading Outline */}
+            <div className="flex-1 flex min-h-0">
+              {showOutline && (
+                <aside className="w-56 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-3 overflow-y-auto no-print shrink-0 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    <span>Document Outline</span>
+                    <button type="button" onClick={() => setShowOutline(false)} aria-label="Close outline"><X className="w-3.5 h-3.5" /></button>
                   </div>
-                )}
-                <div className="flex-1">
-                  <EditorContent editor={editor} />
-                </div>
-                <div className="pt-4 mt-8 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs opacity-60">
-                  <span>{footerText || 'SOUL Writer'}</span>
-                  <span className="tabular-nums">Page 1</span>
+                  {headings.length === 0 ? (
+                    <p className="text-xs text-slate-500">Add H1, H2, or H3 headings to navigate sections.</p>
+                  ) : (
+                    <div className="space-y-1 text-xs">
+                      {headings.map((h, i) => (
+                        <div
+                          key={i}
+                          className={`truncate py-1 rounded px-1.5 text-slate-700 dark:text-slate-300 ${
+                            h.level === 1 ? 'font-semibold' : h.level === 2 ? 'pl-3' : 'pl-5 text-slate-500'
+                          }`}
+                        >
+                          {h.text}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </aside>
+              )}
+              <div className="flex-1 overflow-y-auto p-6 lg:p-10 bg-[#ECEEF2] dark:bg-[#0B0E14]">
+                <div
+                  style={{
+                    fontFamily,
+                    fontSize,
+                    transform: `scale(${zoom / 100})`,
+                    transformOrigin: 'top center',
+                  }}
+                  className={`mx-auto rounded-md shadow-md border flex flex-col justify-between min-h-[820px] transition-colors ${paddingClass} ${
+                    pageSize === 'a4' ? 'max-w-[794px]' : 'max-w-[816px]'
+                  } ${
+                    whitePaper
+                      ? 'bg-white text-slate-900 border-slate-200'
+                      : 'bg-[#161A24] text-slate-100 border-slate-800'
+                  }`}
+                >
+                  {headerText && (
+                    <div className="pb-4 mb-4 border-b border-slate-200/70 dark:border-slate-800 text-xs opacity-60">
+                      {headerText}
+                    </div>
+                  )}
+                  <div className="flex-1">
+                    <EditorContent editor={editor} />
+                  </div>
+                  <div className="pt-4 mt-8 border-t border-slate-200/70 dark:border-slate-800 flex items-center justify-between text-xs opacity-60">
+                    <span>{footerText || 'SOUL Writer'}</span>
+                    <span className="tabular-nums">Page 1</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1173,6 +1252,7 @@ export function SoulWriter({ initialDocId }: { initialDocId?: string }) {
                 <span>Page 1 of 1</span>
                 <span>{liveWordCount} words</span>
                 <span>{liveCharCount} characters</span>
+                <span>~{readingMinutes} min read</span>
                 <span>{pageSize.toUpperCase()} · {margins} margins</span>
               </div>
               <div className="flex items-center gap-2">

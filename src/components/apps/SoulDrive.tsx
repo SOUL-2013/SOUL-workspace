@@ -20,6 +20,7 @@ import {
   Pencil,
   Check,
   HardDrive,
+  Info,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { formatBytes } from '../../lib/appsRegistry';
@@ -50,6 +51,8 @@ export function SoulDrive() {
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [error, setError] = useState('');
   const [previewItem, setPreviewItem] = useState<DriveItem | null>(null);
+  const [previewText, setPreviewText] = useState<string>('');
+  const [inspectorItem, setInspectorItem] = useState<DriveItem | null>(null);
   const [renameTarget, setRenameTarget] = useState<DriveItem | null>(null);
   const [renameInput, setRenameInput] = useState('');
   const [shareTarget, setShareTarget] = useState<DriveItem | null>(null);
@@ -57,6 +60,26 @@ export function SoulDrive() {
   const [newFolderName, setNewFolderName] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const openPreview = async (item: DriveItem) => {
+    setPreviewItem(item);
+    setPreviewText('');
+    const isTextLike =
+      item.mime_type.startsWith('text/') ||
+      item.mime_type.includes('json') ||
+      /\.(txt|md|csv|json|ts|tsx|js|html|css)$/i.test(item.name);
+    if (isTextLike) {
+      try {
+        const res = await fetch(`/api/drive/download/${item.id}?inline=1`, { credentials: 'include' });
+        if (res.ok) {
+          const txt = await res.text();
+          setPreviewText(txt.slice(0, 12000));
+        }
+      } catch {
+        // fallback message shown
+      }
+    }
+  };
 
   const loadDrive = async () => {
     const res = await apiFetch<{ items: DriveItem[]; storage: StorageSummary }>('/api/drive');
@@ -325,7 +348,7 @@ export function SoulDrive() {
                       setCurrentFolderId(item.id);
                       setViewFilter('all');
                     } else {
-                      setPreviewItem(item);
+                      openPreview(item);
                     }
                   }}
                   className="flex items-start gap-2.5 text-left"
@@ -379,7 +402,7 @@ export function SoulDrive() {
                               setCurrentFolderId(item.id);
                               setViewFilter('all');
                             } else {
-                              setPreviewItem(item);
+                              openPreview(item);
                             }
                           }}
                           className="flex items-center gap-2.5 font-semibold text-left hover:text-[#0364B8]"
@@ -409,6 +432,9 @@ export function SoulDrive() {
                                   <Download className="w-3.5 h-3.5" />
                                 </a>
                               )}
+                              <button type="button" aria-label={`Inspect ${item.name}`} onClick={() => setInspectorItem(item)} className="p-1 rounded text-slate-500 hover:text-[#0364B8]">
+                                <Info className="w-3.5 h-3.5" />
+                              </button>
                               <button type="button" aria-label={`Share ${item.name}`} onClick={() => setShareTarget(item)} className="p-1 rounded text-slate-500 hover:text-[#0364B8]">
                                 <Share2 className="w-3.5 h-3.5" />
                               </button>
@@ -442,6 +468,51 @@ export function SoulDrive() {
           </div>
         )}
       </div>
+
+      {/* File Details & Inspector Drawer */}
+      {inspectorItem && (
+        <aside className="w-full lg:w-72 border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-4 space-y-4 text-xs shrink-0">
+          <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2.5">
+            <span className="font-display font-bold text-sm truncate">File Details</span>
+            <button type="button" onClick={() => setInspectorItem(null)} aria-label="Close inspector"><X className="w-4 h-4" /></button>
+          </div>
+          <div className="flex items-center gap-2.5">
+            {renderFileIcon(inspectorItem)}
+            <div className="min-w-0">
+              <div className="font-semibold truncate">{inspectorItem.name}</div>
+              <div className="text-[11px] text-slate-400 capitalize">{inspectorItem.item_type}</div>
+            </div>
+          </div>
+          <dl className="space-y-2 border-t border-slate-100 dark:border-slate-800 pt-3">
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-400">Size</dt>
+              <dd className="tabular-nums font-medium">{inspectorItem.item_type === 'folder' ? '—' : formatBytes(inspectorItem.size_bytes)}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-400">Type</dt>
+              <dd className="truncate max-w-[140px]">{inspectorItem.mime_type || 'Folder'}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-400">Access</dt>
+              <dd className="capitalize font-medium">{inspectorItem.share_permission === 'view' ? 'Public View Link' : 'Private'}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-400">Modified</dt>
+              <dd className="tabular-nums">{new Date(inspectorItem.updated_at).toLocaleString()}</dd>
+            </div>
+          </dl>
+          <div className="pt-2 space-y-1.5">
+            {inspectorItem.item_type === 'file' && (
+              <button type="button" onClick={() => openPreview(inspectorItem)} className="w-full py-1.5 rounded bg-[#0364B8] text-white font-medium">
+                Preview File
+              </button>
+            )}
+            <button type="button" onClick={() => setShareTarget(inspectorItem)} className="w-full py-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium">
+              Manage Sharing
+            </button>
+          </div>
+        </aside>
+      )}
 
       {/* Inline Rename Modal */}
       {renameTarget && (
@@ -535,6 +606,10 @@ export function SoulDrive() {
             </div>
             {previewItem.mime_type.startsWith('image/') ? (
               <img src={`/api/drive/download/${previewItem.id}?inline=1`} alt={previewItem.name} className="max-h-96 mx-auto rounded-lg" />
+            ) : previewText ? (
+              <pre className="p-4 rounded-lg bg-slate-100 dark:bg-[#0D1017] text-xs font-mono overflow-auto max-h-80 whitespace-pre-wrap leading-relaxed">
+                {previewText}
+              </pre>
             ) : (
               <div className="p-6 rounded-lg bg-slate-100 dark:bg-[#0D1017] text-center text-xs text-slate-500">
                 File stored securely. Use Download below to open locally.

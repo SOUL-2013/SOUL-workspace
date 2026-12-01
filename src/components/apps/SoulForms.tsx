@@ -52,18 +52,41 @@ export function SoulForms() {
 
   const activeForm = forms.find((f) => f.id === activeId);
 
-  const handleCreate = async () => {
+  const FORM_TEMPLATES: Record<string, { title: string; description: string; questions: FormQuestion[] }> = {
+    feedback: {
+      title: 'Customer Feedback Survey',
+      description: 'Share your feedback with our team.',
+      questions: [
+        { id: 'q1', label: 'Your Name', type: 'short_text', required: true },
+        { id: 'q2', label: 'Overall Satisfaction', type: 'choice', required: true, options: ['Excellent', 'Good', 'Needs Improvement'] },
+        { id: 'q3', label: 'Product Quality (1-5)', type: 'rating', required: false },
+      ],
+    },
+    rsvp: {
+      title: 'Team Event RSVP',
+      description: 'Confirm your attendance and session preferences.',
+      questions: [
+        { id: 'q1', label: 'Full Name', type: 'short_text', required: true },
+        { id: 'q2', label: 'Attending?', type: 'choice', required: true, options: ['In Person', 'Virtual', 'Unable to Attend'] },
+        { id: 'q3', label: 'Preferred Date', type: 'date', required: false },
+      ],
+    },
+    bug: {
+      title: 'Issue & Bug Report',
+      description: 'Log reproduction steps and severity for engineering triage.',
+      questions: [
+        { id: 'q1', label: 'Issue Summary', type: 'short_text', required: true },
+        { id: 'q2', label: 'Severity Level', type: 'choice', required: true, options: ['Critical', 'High', 'Medium', 'Low'] },
+        { id: 'q3', label: 'Steps to Reproduce', type: 'long_text', required: true },
+      ],
+    },
+  };
+
+  const handleCreate = async (tplKey: keyof typeof FORM_TEMPLATES = 'feedback') => {
+    const tpl = FORM_TEMPLATES[tplKey] || FORM_TEMPLATES.feedback;
     const res = await apiFetch<{ form: SoulForm }>('/api/forms', {
       method: 'POST',
-      body: JSON.stringify({
-        title: 'Customer Feedback Survey',
-        description: 'Share your feedback with our team.',
-        questions: [
-          { id: 'q1', label: 'Your Name', type: 'short_text', required: true },
-          { id: 'q2', label: 'Overall Satisfaction', type: 'choice', required: true, options: ['Excellent', 'Good', 'Needs Improvement'] },
-          { id: 'q3', label: 'Product Quality (1-5)', type: 'rating', required: false },
-        ],
-      }),
+      body: JSON.stringify(tpl),
     });
     setForms((prev) => [res.form, ...prev]);
     setActiveId(res.form.id);
@@ -148,13 +171,18 @@ export function SoulForms() {
               SOUL Forms
             </span>
           </div>
-          <button type="button" onClick={handleCreate} className="px-2.5 py-1 rounded-md bg-[#03787C] hover:bg-[#026164] text-white text-xs font-medium flex items-center gap-1">
+          <button type="button" onClick={() => handleCreate('feedback')} className="px-2.5 py-1 rounded-md bg-[#03787C] hover:bg-[#026164] text-white text-xs font-medium flex items-center gap-1">
             <Plus className="w-3.5 h-3.5" /> New
           </button>
         </div>
+        <div className="grid grid-cols-3 gap-1 text-[11px]">
+          <button type="button" onClick={() => handleCreate('feedback')} className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 truncate">Survey</button>
+          <button type="button" onClick={() => handleCreate('rsvp')} className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 truncate">RSVP</button>
+          <button type="button" onClick={() => handleCreate('bug')} className="px-1.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 truncate">Bug Form</button>
+        </div>
         <div className="space-y-1 flex-1 overflow-y-auto">
           {forms.map((f) => (
-            <div key={f.id} className={`px-3 py-2 rounded-lg flex items-center justify-between gap-2 ${activeId === f.id ? 'bg-teal-50/80 dark:bg-teal-950/30 border-l-2 border-[#03787C]' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'}`}>
+            <div key={f.id} className={`px-3 py-2 rounded-lg flex items-center justify-between gap-2 ${activeId === f.id ? 'bg-teal-50/80 dark:bg-teal-950/30 ring-1 ring-inset ring-teal-500/25' : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'}`}>
               <button type="button" onClick={() => setActiveId(f.id)} className="flex-1 text-left min-w-0">
                 <div className="text-xs font-semibold truncate">{f.title}</div>
                 <div className="text-[11px] text-slate-500 tabular-nums">{f.responses.length} responses</div>
@@ -172,7 +200,7 @@ export function SoulForms() {
           <div className="h-full flex flex-col items-center justify-center text-center">
             <ClipboardList className="w-10 h-10 text-slate-400 mb-3" />
             <p className="text-sm text-slate-500 mb-4">Create a form to collect structured responses.</p>
-            <button type="button" onClick={handleCreate} className="px-4 py-2 rounded-lg bg-[#03787C] text-white text-xs font-medium">
+            <button type="button" onClick={() => handleCreate('feedback')} className="px-4 py-2 rounded-lg bg-[#03787C] text-white text-xs font-medium">
               Create Form
             </button>
           </div>
@@ -216,7 +244,7 @@ export function SoulForms() {
             </div>
 
             {tab === 'builder' && (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-6 space-y-4 border-t-4 border-t-[#03787C]">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-6 space-y-4">
                 <input
                   type="text"
                   value={activeForm.title}
@@ -319,7 +347,7 @@ export function SoulForms() {
             )}
 
             {tab === 'preview' && (
-              <form onSubmit={handlePreviewSubmit} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-6 space-y-4 border-t-4 border-t-[#03787C]">
+              <form onSubmit={handlePreviewSubmit} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-6 space-y-4">
                 <div>
                   <h2 className="font-display text-xl font-bold">{activeForm.title}</h2>
                   <p className="text-xs text-slate-500 mt-1">{activeForm.description}</p>
