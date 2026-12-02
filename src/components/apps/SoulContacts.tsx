@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -13,6 +13,10 @@ import {
   Check,
   UserPlus,
   X,
+  Star,
+  MapPin,
+  GitMerge,
+  Camera,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 
@@ -25,6 +29,37 @@ interface Contact {
   role_title: string;
   group_name: string;
   notes: string;
+  avatar_url?: string;
+  secondary_email?: string;
+  secondary_phone?: string;
+  address?: string;
+  favorite?: boolean;
+}
+
+function resizeAvatarToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onload = () => {
+        const size = 160;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(String(reader.result));
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.onerror = reject;
+      img.src = String(reader.result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 }
 
 export function SoulContacts() {
@@ -33,6 +68,7 @@ export function SoulContacts() {
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState('all');
   const [letterFilter, setLetterFilter] = useState('all');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState(false);
   const [copiedField, setCopiedField] = useState('');
@@ -40,7 +76,11 @@ export function SoulContacts() {
   // Create form
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
+  const [secondaryEmail, setSecondaryEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [secondaryPhone, setSecondaryPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
   const [company, setCompany] = useState('');
   const [roleTitle, setRoleTitle] = useState('');
   const [groupName, setGroupName] = useState('General');
@@ -49,6 +89,9 @@ export function SoulContacts() {
   // Edit state
   const [editDraft, setEditDraft] = useState<Contact | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
+  const vcardImportRef = useRef<HTMLInputElement>(null);
+  const createAvatarRef = useRef<HTMLInputElement>(null);
+  const editAvatarRef = useRef<HTMLInputElement>(null);
 
   const loadContacts = async () => {
     const res = await apiFetch<{ contacts: Contact[] }>('/api/contacts');
@@ -65,6 +108,29 @@ export function SoulContacts() {
 
   const selectedContact = contacts.find((c) => c.id === selectedId) || null;
 
+  const duplicateGroups = useMemo(() => {
+    const byKey = new Map<string, Contact[]>();
+    for (const c of contacts) {
+      const key = (c.email || c.full_name).trim().toLowerCase();
+      if (!key) continue;
+      const arr = byKey.get(key) || [];
+      arr.push(c);
+      byKey.set(key, arr);
+    }
+    return Array.from(byKey.values()).filter((g) => g.length > 1);
+  }, [contacts]);
+
+  const handleMergeDuplicates = async (group: Contact[]) => {
+    const [primary, ...dups] = group;
+    if (!primary || dups.length === 0) return;
+    const res = await apiFetch<{ contact: Contact }>('/api/contacts/merge', {
+      method: 'POST',
+      body: JSON.stringify({ keepId: primary.id, mergeIds: dups.map((d) => d.id) }),
+    });
+    await loadContacts();
+    setSelectedId(res.contact.id);
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fullName.trim()) return;
@@ -73,7 +139,11 @@ export function SoulContacts() {
       body: JSON.stringify({
         full_name: fullName,
         email,
+        secondary_email: secondaryEmail,
         phone,
+        secondary_phone: secondaryPhone,
+        address,
+        avatar_url: avatarUrl,
         company,
         role_title: roleTitle,
         group_name: groupName,
@@ -82,7 +152,11 @@ export function SoulContacts() {
     });
     setFullName('');
     setEmail('');
+    setSecondaryEmail('');
     setPhone('');
+    setSecondaryPhone('');
+    setAddress('');
+    setAvatarUrl('');
     setCompany('');
     setRoleTitle('');
     setNotes('');
@@ -103,6 +177,14 @@ export function SoulContacts() {
     setEditDraft(null);
   };
 
+  const handleToggleFavorite = async (c: Contact) => {
+    const res = await apiFetch<{ contact: Contact }>(`/api/contacts/${c.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ favorite: !c.favorite }),
+    });
+    setContacts((prev) => prev.map((item) => (item.id === c.id ? res.contact : item)));
+  };
+
   const handleDelete = async (id: string) => {
     await apiFetch(`/api/contacts/${id}`, { method: 'DELETE' });
     const next = contacts.filter((c) => c.id !== id);
@@ -112,7 +194,7 @@ export function SoulContacts() {
   };
 
   const exportCsv = () => {
-    const headers = ['full_name', 'email', 'phone', 'company', 'role_title', 'group_name', 'notes'];
+    const headers = ['full_name', 'email', 'secondary_email', 'phone', 'secondary_phone', 'company', 'role_title', 'group_name', 'address', 'notes'];
     const csv = [
       headers.join(','),
       ...contacts.map((c) => headers.map((h) => JSON.stringify(c[h as keyof Contact] || '')).join(',')),
@@ -144,14 +226,47 @@ export function SoulContacts() {
           body: JSON.stringify({
             full_name: name,
             email: row.email || '',
+            secondary_email: row.secondary_email || '',
             phone: row.phone || '',
+            secondary_phone: row.secondary_phone || '',
             company: row.company || '',
             role_title: row.role_title || row.title || '',
             group_name: row.group_name || 'Imported',
+            address: row.address || '',
             notes: row.notes || '',
           }),
         });
       }
+    }
+    e.target.value = '';
+    loadContacts();
+  };
+
+  const handleImportVcard = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const cards = text.split(/END:VCARD/i).filter((c) => /BEGIN:VCARD/i.test(c));
+    for (const card of cards) {
+      const getField = (prefix: RegExp) => {
+        const line = card.split(/\r?\n/).find((l) => prefix.test(l));
+        return line ? line.split(':').slice(1).join(':').trim() : '';
+      };
+      const fn = getField(/^FN[:;]/i) || getField(/^N[:;]/i).replace(/;/g, ' ').trim();
+      if (!fn) continue;
+      await apiFetch('/api/contacts', {
+        method: 'POST',
+        body: JSON.stringify({
+          full_name: fn,
+          email: getField(/^EMAIL/i),
+          phone: getField(/^TEL/i),
+          company: getField(/^ORG/i),
+          role_title: getField(/^TITLE/i),
+          address: getField(/^ADR/i).replace(/;/g, ' ').trim(),
+          notes: getField(/^NOTE/i).replace(/\\n/g, '\n'),
+          group_name: 'vCard Import',
+        }),
+      });
     }
     e.target.value = '';
     loadContacts();
@@ -172,7 +287,10 @@ export function SoulContacts() {
       c.company ? `ORG:${c.company}` : '',
       c.role_title ? `TITLE:${c.role_title}` : '',
       c.email ? `EMAIL;TYPE=INTERNET:${c.email}` : '',
+      c.secondary_email ? `EMAIL;TYPE=HOME:${c.secondary_email}` : '',
       c.phone ? `TEL;TYPE=WORK:${c.phone}` : '',
+      c.secondary_phone ? `TEL;TYPE=CELL:${c.secondary_phone}` : '',
+      c.address ? `ADR:;;${c.address}` : '',
       c.notes ? `NOTE:${c.notes.replace(/\n/g, '\\n')}` : '',
       'END:VCARD',
     ]
@@ -191,6 +309,7 @@ export function SoulContacts() {
   ).sort();
 
   const filtered = contacts.filter((c) => {
+    if (favoritesOnly && !c.favorite) return false;
     if (groupFilter !== 'all' && c.group_name !== groupFilter) return false;
     if (letterFilter !== 'all' && !c.full_name.trim().toUpperCase().startsWith(letterFilter)) return false;
     if (!search.trim()) return true;
@@ -198,6 +317,7 @@ export function SoulContacts() {
     return (
       c.full_name.toLowerCase().includes(q) ||
       c.email.toLowerCase().includes(q) ||
+      (c.secondary_email || '').toLowerCase().includes(q) ||
       c.company.toLowerCase().includes(q)
     );
   });
@@ -245,9 +365,27 @@ export function SoulContacts() {
               <option key={g} value={g}>{g}</option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => setFavoritesOnly((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-md border flex items-center gap-1 whitespace-nowrap ${
+              favoritesOnly ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/30 text-amber-600' : 'border-slate-300 dark:border-slate-700'
+            }`}
+          >
+            <Star className="w-3.5 h-3.5" /> Favorites
+          </button>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => vcardImportRef.current?.click()}
+            className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141821] hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Upload className="w-3.5 h-3.5" /> Import .vcf
+          </button>
+          <input ref={vcardImportRef} type="file" accept=".vcf,text/vcard" className="hidden" onChange={handleImportVcard} />
           <button
             type="button"
             onClick={() => importRef.current?.click()}
@@ -265,6 +403,23 @@ export function SoulContacts() {
           </button>
         </div>
       </div>
+
+      {/* Duplicate Detection Banner */}
+      {duplicateGroups.length > 0 && (
+        <div className="px-6 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300">
+          <span className="flex items-center gap-1.5 font-medium">
+            <GitMerge className="w-4 h-4" />
+            {duplicateGroups.length} potential duplicate contact group{duplicateGroups.length > 1 ? 's' : ''} detected ({duplicateGroups[0][0].full_name}).
+          </span>
+          <button
+            type="button"
+            onClick={() => handleMergeDuplicates(duplicateGroups[0])}
+            className="px-3 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white font-medium"
+          >
+            Merge &ldquo;{duplicateGroups[0][0].full_name}&rdquo; ({duplicateGroups[0].length})
+          </button>
+        </div>
+      )}
 
       {/* Master-Detail Split View */}
       <div className="flex-1 flex flex-col lg:flex-row min-h-0">
@@ -292,39 +447,55 @@ export function SoulContacts() {
             </div>
           )}
           <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-          {filtered.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-400">
-              No contacts match your filter. Click &ldquo;New Contact&rdquo; to add one.
-            </div>
-          ) : (
-            filtered.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => {
-                  setSelectedId(c.id);
-                  setEditing(false);
-                  setEditDraft(null);
-                }}
-                className={`w-full text-left px-4 py-3 flex items-center gap-3 transition ${
-                  selectedId === c.id
-                    ? 'bg-[#EFF6FC] dark:bg-[#0078D4]/15 ring-1 ring-inset ring-blue-500/25'
-                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                }`}
-              >
-                <div className="w-9 h-9 rounded-full bg-[#0078D4]/15 text-[#0078D4] dark:text-blue-300 font-display font-bold text-xs flex items-center justify-center shrink-0">
-                  {initials(c.full_name)}
+            {filtered.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-400">
+                No contacts match your filter. Click &ldquo;New Contact&rdquo; to add one.
+              </div>
+            ) : (
+              filtered.map((c) => (
+                <div
+                  key={c.id}
+                  className={`w-full px-4 py-3 flex items-center gap-3 transition ${
+                    selectedId === c.id
+                      ? 'bg-[#EFF6FC] dark:bg-[#0078D4]/15 ring-1 ring-inset ring-blue-500/25'
+                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(c.id);
+                      setEditing(false);
+                      setEditDraft(null);
+                    }}
+                    className="flex items-center gap-3 flex-1 min-w-0 text-left"
+                  >
+                    {c.avatar_url ? (
+                      <img src={c.avatar_url} alt={c.full_name} className="w-9 h-9 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700" />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full bg-[#0078D4]/15 text-[#0078D4] dark:text-blue-300 font-display font-bold text-xs flex items-center justify-center shrink-0">
+                        {initials(c.full_name)}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">{c.full_name}</div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {c.role_title ? `${c.role_title} · ` : ''}
+                        {c.company || c.email || c.group_name}
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Favorite ${c.full_name}`}
+                    onClick={() => handleToggleFavorite(c)}
+                    className={c.favorite ? 'text-amber-500' : 'text-slate-300 hover:text-amber-500'}
+                  >
+                    <Star className="w-3.5 h-3.5" fill={c.favorite ? 'currentColor' : 'none'} />
+                  </button>
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">{c.full_name}</div>
-                  <div className="text-[11px] text-slate-500 truncate">
-                    {c.role_title ? `${c.role_title} · ` : ''}
-                    {c.company || c.email || c.group_name}
-                  </div>
-                </div>
-              </button>
-            ))
-          )}
+              ))
+            )}
           </div>
         </div>
 
@@ -343,18 +514,53 @@ export function SoulContacts() {
                   </button>
                 </div>
 
+                <div className="flex items-center gap-3">
+                  {editDraft.avatar_url ? (
+                    <img src={editDraft.avatar_url} alt={editDraft.full_name} className="w-14 h-14 rounded-full object-cover border border-slate-200" />
+                  ) : (
+                    <div className="w-14 h-14 rounded-full bg-[#0078D4] text-white font-display font-bold text-lg flex items-center justify-center">
+                      {initials(editDraft.full_name)}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => editAvatarRef.current?.click()}
+                    className="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 flex items-center gap-1"
+                  >
+                    <Camera className="w-3.5 h-3.5" /> Change Photo
+                  </button>
+                  <input
+                    ref={editAvatarRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (f) setEditDraft({ ...editDraft, avatar_url: await resizeAvatarToDataUrl(f) });
+                    }}
+                  />
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block font-medium text-slate-500 mb-1">Full Name</label>
                     <input type="text" required value={editDraft.full_name} onChange={(e) => setEditDraft({ ...editDraft, full_name: e.target.value })} className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
                   </div>
                   <div>
-                    <label className="block font-medium text-slate-500 mb-1">Email</label>
+                    <label className="block font-medium text-slate-500 mb-1">Primary Email</label>
                     <input type="email" value={editDraft.email} onChange={(e) => setEditDraft({ ...editDraft, email: e.target.value })} className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
                   </div>
                   <div>
-                    <label className="block font-medium text-slate-500 mb-1">Phone</label>
+                    <label className="block font-medium text-slate-500 mb-1">Secondary Email</label>
+                    <input type="email" value={editDraft.secondary_email || ''} onChange={(e) => setEditDraft({ ...editDraft, secondary_email: e.target.value })} className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-500 mb-1">Primary Phone</label>
                     <input type="text" value={editDraft.phone} onChange={(e) => setEditDraft({ ...editDraft, phone: e.target.value })} className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-500 mb-1">Secondary Phone</label>
+                    <input type="text" value={editDraft.secondary_phone || ''} onChange={(e) => setEditDraft({ ...editDraft, secondary_phone: e.target.value })} className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
                   </div>
                   <div>
                     <label className="block font-medium text-slate-500 mb-1">Company</label>
@@ -371,6 +577,11 @@ export function SoulContacts() {
                 </div>
 
                 <div>
+                  <label className="block font-medium text-slate-500 mb-1">Physical Address</label>
+                  <input type="text" value={editDraft.address || ''} onChange={(e) => setEditDraft({ ...editDraft, address: e.target.value })} className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
+                </div>
+
+                <div>
                   <label className="block font-medium text-slate-500 mb-1">Notes</label>
                   <textarea rows={3} value={editDraft.notes} onChange={(e) => setEditDraft({ ...editDraft, notes: e.target.value })} className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
                 </div>
@@ -384,18 +595,30 @@ export function SoulContacts() {
               <div className="max-w-2xl rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-6 space-y-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex items-center gap-4">
-                    <div className="w-14 h-14 rounded-full bg-[#0078D4] text-white font-display font-bold text-lg flex items-center justify-center">
-                      {initials(selectedContact.full_name)}
-                    </div>
+                    {selectedContact.avatar_url ? (
+                      <img src={selectedContact.avatar_url} alt={selectedContact.full_name} className="w-14 h-14 rounded-full object-cover border border-slate-200 dark:border-slate-700" />
+                    ) : (
+                      <div className="w-14 h-14 rounded-full bg-[#0078D4] text-white font-display font-bold text-lg flex items-center justify-center">
+                        {initials(selectedContact.full_name)}
+                      </div>
+                    )}
                     <div>
-                      <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white">{selectedContact.full_name}</h2>
+                      <h2 className="font-display text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                        <span>{selectedContact.full_name}</span>
+                        <button
+                          type="button"
+                          aria-label="Toggle favorite contact"
+                          onClick={() => handleToggleFavorite(selectedContact)}
+                          className={selectedContact.favorite ? 'text-amber-500' : 'text-slate-300 hover:text-amber-500'}
+                        >
+                          <Star className="w-4 h-4" fill={selectedContact.favorite ? 'currentColor' : 'none'} />
+                        </button>
+                      </h2>
                       <p className="text-xs text-slate-500">
                         {selectedContact.role_title || 'Workspace Contact'}
                         {selectedContact.company ? ` at ${selectedContact.company}` : ''}
+                        {` · ${selectedContact.group_name}`}
                       </p>
-                      <span className="inline-block mt-1.5 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                        {selectedContact.group_name}
-                      </span>
                     </div>
                   </div>
                   <div className="flex items-center gap-2 text-xs">
@@ -430,8 +653,11 @@ export function SoulContacts() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-100 dark:border-slate-800 text-xs">
                   <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0D1017] flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-slate-400 flex items-center gap-1"><Mail className="w-3 h-3" /> Email</div>
+                      <div className="text-slate-400 flex items-center gap-1"><Mail className="w-3 h-3" /> Primary Email</div>
                       <div className="font-medium truncate mt-0.5">{selectedContact.email || 'Not provided'}</div>
+                      {selectedContact.secondary_email && (
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">Alt: {selectedContact.secondary_email}</div>
+                      )}
                     </div>
                     {selectedContact.email && (
                       <button
@@ -447,8 +673,11 @@ export function SoulContacts() {
 
                   <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0D1017] flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="text-slate-400 flex items-center gap-1"><Phone className="w-3 h-3" /> Phone</div>
+                      <div className="text-slate-400 flex items-center gap-1"><Phone className="w-3 h-3" /> Primary Phone</div>
                       <div className="font-medium truncate mt-0.5">{selectedContact.phone || 'Not provided'}</div>
+                      {selectedContact.secondary_phone && (
+                        <div className="text-[11px] text-slate-500 truncate mt-0.5">Alt: {selectedContact.secondary_phone}</div>
+                      )}
                     </div>
                     {selectedContact.phone && (
                       <button
@@ -465,6 +694,11 @@ export function SoulContacts() {
                   <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0D1017]">
                     <div className="text-slate-400 flex items-center gap-1"><Building2 className="w-3 h-3" /> Organization</div>
                     <div className="font-medium mt-0.5">{selectedContact.company || 'Not specified'}</div>
+                  </div>
+
+                  <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0D1017]">
+                    <div className="text-slate-400 flex items-center gap-1"><MapPin className="w-3 h-3" /> Address</div>
+                    <div className="font-medium mt-0.5">{selectedContact.address || 'Not provided'}</div>
                   </div>
                 </div>
 
@@ -489,7 +723,7 @@ export function SoulContacts() {
         <div className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4">
           <form
             onSubmit={handleCreate}
-            className="w-full max-w-lg rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-6 space-y-4 text-xs shadow-2xl"
+            className="w-full max-w-lg rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-6 space-y-4 text-xs shadow-2xl max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
               <h2 className="font-display text-base font-bold">New Contact</h2>
@@ -497,14 +731,43 @@ export function SoulContacts() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+            <div className="flex items-center gap-3">
+              {avatarUrl ? (
+                <img src={avatarUrl} alt="Avatar preview" className="w-12 h-12 rounded-full object-cover border" />
+              ) : (
+                <div className="w-12 h-12 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400">
+                  <Camera className="w-5 h-5" />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => createAvatarRef.current?.click()}
+                className="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700"
+              >
+                Upload Photo
+              </button>
+              <input
+                ref={createAvatarRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) setAvatarUrl(await resizeAvatarToDataUrl(f));
+                }}
+              />
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input type="text" required placeholder="Full name *" value={fullName} onChange={(e) => setFullName(e.target.value)} className="px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
-              <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} className="px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
-              <input type="text" placeholder="Phone" value={phone} onChange={(e) => setPhone(e.target.value)} className="px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
+              <input type="email" placeholder="Primary email" value={email} onChange={(e) => setEmail(e.target.value)} className="px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
+              <input type="email" placeholder="Secondary email" value={secondaryEmail} onChange={(e) => setSecondaryEmail(e.target.value)} className="px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
+              <input type="text" placeholder="Primary phone" value={phone} onChange={(e) => setPhone(e.target.value)} className="px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
+              <input type="text" placeholder="Secondary phone" value={secondaryPhone} onChange={(e) => setSecondaryPhone(e.target.value)} className="px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
               <input type="text" placeholder="Company" value={company} onChange={(e) => setCompany(e.target.value)} className="px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
               <input type="text" placeholder="Job Title" value={roleTitle} onChange={(e) => setRoleTitle(e.target.value)} className="px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
               <input type="text" placeholder="Group (e.g. Partners)" value={groupName} onChange={(e) => setGroupName(e.target.value)} className="px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
             </div>
+            <input type="text" placeholder="Physical address" value={address} onChange={(e) => setAddress(e.target.value)} className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
             <textarea rows={3} placeholder="Notes..." value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full px-3 py-2 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 rounded-md border border-slate-300 dark:border-slate-700">Cancel</button>

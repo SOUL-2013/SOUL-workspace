@@ -22,7 +22,7 @@ export function buildPollinationsSystemPrompt(mode: string): string {
     summarize:
       'You are SOUL Summarizer. Condense the provided content into clear executive bullet takeaways, key decisions, and actionable next steps.',
     formula:
-      'You are SOUL Sheets Formula Specialist. Provide exact spreadsheet formulas using SUM, AVERAGE, COUNT, COUNTA, MAX, MIN, IF, AND, OR, ROUND, CONCAT, LEN, LEFT, RIGHT, TODAY, NOW with brief step-by-step usage notes.',
+      'You are SOUL Sheets Formula Specialist. Provide exact spreadsheet formulas using SUM, AVERAGE, COUNT, COUNTA, MAX, MIN, IF, IFS, AND, OR, NOT, SUMIF, COUNTIF, AVERAGEIF, ROUND, ROUNDUP, ROUNDDOWN, CONCAT, LEN, LEFT, RIGHT, MID, DATE, YEAR, MONTH, DAY, TODAY, NOW, VLOOKUP, HLOOKUP, XLOOKUP, INDEX, MATCH, IFERROR with brief step-by-step usage notes.',
     slides:
       'You are SOUL Slides Architect. Generate a structured slide-by-slide outline with clear slide titles (Slide 1:, Slide 2:, ...), 3-4 concise bullet points per slide, and speaker notes.',
     email:
@@ -42,9 +42,12 @@ export function buildPollinationsMessages(input: {
   mode?: string;
   prompt: string;
   context?: string;
+  customInstructions?: string;
   history?: ChatHistoryTurn[];
 }): Array<{ role: 'system' | 'user' | 'assistant'; content: string }> {
-  const sys = buildPollinationsSystemPrompt(String(input.mode || 'chat'));
+  const baseSys = buildPollinationsSystemPrompt(String(input.mode || 'chat'));
+  const custom = String(input.customInstructions || '').trim().slice(0, 1200);
+  const sys = custom ? `${baseSys}\n\nUser Custom Instructions:\n${custom}` : baseSys;
   const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
     { role: 'system', content: sys },
   ];
@@ -256,6 +259,7 @@ export async function generatePollinationsText(input: {
   mode?: string;
   prompt: string;
   context?: string;
+  customInstructions?: string;
   model?: string;
   history?: ChatHistoryTurn[];
 }): Promise<{
@@ -276,7 +280,9 @@ export async function generatePollinationsText(input: {
         apiKey: geminiKey,
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
-      const sysInst = buildPollinationsSystemPrompt(mode);
+      const baseSys = buildPollinationsSystemPrompt(mode);
+      const custom = String(input.customInstructions || '').trim().slice(0, 1200);
+      const sysInst = custom ? `${baseSys}\n\nUser Custom Instructions:\n${custom}` : baseSys;
       const fullPrompt = input.context
         ? `Context:\n${String(input.context).slice(0, 6000)}\n\nRequest:\n${String(input.prompt)}`
         : String(input.prompt);

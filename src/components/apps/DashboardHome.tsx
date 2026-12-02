@@ -16,6 +16,7 @@ import {
   Moon,
   Sparkles,
   Send,
+  Star,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -38,7 +39,7 @@ interface OverviewPayload {
 }
 
 export function DashboardHome({ onSelectApp, onOpenLauncher }: DashboardHomeProps) {
-  const { user, preferences, systemConfig, updatePreferences } = useAuth();
+  const { user, preferences, systemConfig, updatePreferences, toggleFavoriteDoc } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -146,7 +147,7 @@ export function DashboardHome({ onSelectApp, onOpenLauncher }: DashboardHomeProp
               Welcome back, {user?.display_name}
             </h1>
             <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-              {systemConfig.workspaceName} · Unified SOUL ID & 16 Integrated Applications
+              {systemConfig.workspaceName} · {preferences.activeWorkspace || 'SOUL Core'} · Unified SOUL ID & 16 Integrated Applications
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -313,6 +314,47 @@ export function DashboardHome({ onSelectApp, onOpenLauncher }: DashboardHomeProp
         </section>
       )}
 
+      {/* Starred Favorites */}
+      {(preferences.favoriteDocs || []).length > 0 && (
+        <section>
+          <div className="flex items-center justify-between mb-2.5">
+            <h2 className="font-display text-sm font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+              <Star className="w-4 h-4 text-amber-500 fill-amber-500" />
+              <span>Starred Favorites</span>
+            </h2>
+            <span className="text-xs text-slate-400 tabular-nums">{(preferences.favoriteDocs || []).length} saved</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {(preferences.favoriteDocs || []).map((fav) => (
+              <div
+                key={`${fav.app}-${fav.id}`}
+                className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#161A24] hover:border-[#0078D4]/60 transition-colors"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectApp(fav.app, fav.id)}
+                  className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+                >
+                  <SoulAppLogo id={fav.app} size={24} />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">{fav.title}</div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{getAppMeta(fav.app).name}</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Unstar ${fav.title}`}
+                  onClick={() => toggleFavoriteDoc(fav)}
+                  className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-amber-500 shrink-0"
+                >
+                  <Star className="w-3.5 h-3.5 fill-amber-500" />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Main Bento Grid: Quick Access Recent Docs + Storage & Focus Queue */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <section className="lg:col-span-2 rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#161A24] overflow-hidden shadow-xs">
@@ -363,14 +405,19 @@ export function DashboardHome({ onSelectApp, onOpenLauncher }: DashboardHomeProp
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {filteredDocs.map((doc) => {
                 const meta = getAppMeta(doc.app);
+                const isFav = (preferences.favoriteDocs || []).some(
+                  (f) => f.id === doc.id && f.app === doc.app
+                );
                 return (
-                  <button
+                  <div
                     key={`${doc.app}-${doc.id}`}
-                    type="button"
-                    onClick={() => onSelectApp(doc.app, doc.id)}
-                    className="w-full px-5 py-3 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors text-left"
+                    className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => onSelectApp(doc.app, doc.id)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                    >
                       <SoulAppLogo id={doc.app} size={32} />
                       <div className="min-w-0">
                         <div className="text-sm font-medium truncate">{doc.title}</div>
@@ -378,11 +425,23 @@ export function DashboardHome({ onSelectApp, onOpenLauncher }: DashboardHomeProp
                           {meta.name} · Updated {new Date(doc.updated_at).toLocaleDateString()}
                         </div>
                       </div>
+                    </button>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        {doc.word_count !== undefined ? `${doc.word_count} words` : 'Open'}
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={isFav ? `Remove ${doc.title} from favorites` : `Add ${doc.title} to favorites`}
+                        onClick={() => toggleFavoriteDoc({ id: doc.id, app: doc.app, title: doc.title })}
+                        className={`p-1.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-700/60 transition-colors ${
+                          isFav ? 'text-amber-500' : 'text-slate-400 hover:text-amber-500'
+                        }`}
+                      >
+                        <Star className={`w-3.5 h-3.5 ${isFav ? 'fill-amber-500' : ''}`} />
+                      </button>
                     </div>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                      {doc.word_count !== undefined ? `${doc.word_count} words` : 'Open'}
-                    </span>
-                  </button>
+                  </div>
                 );
               })}
             </div>

@@ -32,7 +32,14 @@ export interface SoulUser {
   privacy_discoverable: boolean;
   privacy_read_receipts: boolean;
   storage_quota_bytes: number;
+  presence_status?: string;
   created_at: string;
+}
+
+export interface FavoriteDocRef {
+  id: string;
+  app: AppId;
+  title: string;
 }
 
 export interface UserPreferences {
@@ -40,6 +47,8 @@ export interface UserPreferences {
   pinnedApps: AppId[];
   appOrder: AppId[];
   recentApps: AppId[];
+  favoriteDocs?: FavoriteDocRef[];
+  activeWorkspace?: string;
   notificationPrefs: {
     email: boolean;
     tasks: boolean;

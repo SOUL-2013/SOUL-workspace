@@ -68,7 +68,7 @@ export function createWorkspaceRouter() {
 
   router.put('/workspace/preferences', requireAuth, (req: AuthedRequest, res) => {
     const userId = req.user!.id;
-    const { theme, pinnedApps, appOrder, recentApps, notificationPrefs } = req.body || {};
+    const { theme, pinnedApps, appOrder, recentApps, notificationPrefs, favoriteDocs, activeWorkspace } = req.body || {};
     const now = new Date().toISOString();
 
     const existing = db
@@ -96,18 +96,30 @@ export function createWorkspaceRouter() {
       : existing
       ? String(existing.notification_prefs)
       : '{"email":true,"tasks":true,"calendar":true,"connect":true}';
+    const nextFavDocs = Array.isArray(favoriteDocs)
+      ? JSON.stringify(favoriteDocs.slice(0, 40))
+      : existing?.favorite_docs
+      ? String(existing.favorite_docs)
+      : '[]';
+    const nextWorkspace = typeof activeWorkspace === 'string' && activeWorkspace.trim()
+      ? activeWorkspace.trim()
+      : existing?.active_workspace
+      ? String(existing.active_workspace)
+      : 'SOUL Core';
 
     db.prepare(
-      `INSERT INTO user_app_preferences (user_id, theme, pinned_apps, app_order, recent_apps, notification_prefs, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO user_app_preferences (user_id, theme, pinned_apps, app_order, recent_apps, notification_prefs, favorite_docs, active_workspace, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          theme = excluded.theme,
          pinned_apps = excluded.pinned_apps,
          app_order = excluded.app_order,
          recent_apps = excluded.recent_apps,
          notification_prefs = excluded.notification_prefs,
+         favorite_docs = excluded.favorite_docs,
+         active_workspace = excluded.active_workspace,
          updated_at = excluded.updated_at`
-    ).run(userId, nextTheme, nextPinned, nextOrder, nextRecent, nextNotif, now);
+    ).run(userId, nextTheme, nextPinned, nextOrder, nextRecent, nextNotif, nextFavDocs, nextWorkspace, now);
 
     res.json({
       theme: nextTheme,
@@ -115,6 +127,65 @@ export function createWorkspaceRouter() {
       appOrder: JSON.parse(nextOrder),
       recentApps: JSON.parse(nextRecent),
       notificationPrefs: JSON.parse(nextNotif),
+      favoriteDocs: JSON.parse(nextFavDocs),
+      activeWorkspace: nextWorkspace,
+    });
+  });
+
+  router.get('/workspace/shared-files', requireAuth, (req: AuthedRequest, res) => {
+    const userId = req.user!.id;
+    const driveFiles = db
+      .prepare(`SELECT id, name, mime_type, size_bytes, updated_at FROM drive_items WHERE owner_id = ? AND item_type = 'file' AND trashed = 0 ORDER BY updated_at DESC LIMIT 60`)
+      .all(userId) as Record<string, unknown>[];
+    const docs = db
+      .prepare(`SELECT id, title, word_count, content_html, updated_at FROM documents WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 30`)
+      .all(userId) as Record<string, unknown>[];
+    const sheets = db
+      .prepare(`SELECT id, title, updated_at FROM spreadsheets WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 20`)
+      .all(userId) as Record<string, unknown>[];
+    const notes = db
+      .prepare(`SELECT id, title, notebook, content_html, updated_at FROM notes_pages WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 30`)
+      .all(userId) as Record<string, unknown>[];
+
+    res.json({
+      items: [
+        ...driveFiles.map((f) => ({
+          id: String(f.id),
+          source: 'drive' as const,
+          name: String(f.name),
+          mimeType: String(f.mime_type || 'application/octet-stream'),
+          sizeBytes: Number(f.size_bytes || 0),
+          updatedAt: String(f.updated_at),
+          previewText: '',
+        })),
+        ...docs.map((d) => ({
+          id: String(d.id),
+          source: 'writer' as const,
+          name: `${String(d.title)}.docx`,
+          mimeType: 'text/html',
+          sizeBytes: Number(d.word_count || 0) * 6,
+          updatedAt: String(d.updated_at),
+          previewText: String(d.content_html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 3500),
+        })),
+        ...sheets.map((s) => ({
+          id: String(s.id),
+          source: 'sheets' as const,
+          name: `${String(s.title)}.xlsx`,
+          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          sizeBytes: 0,
+          updatedAt: String(s.updated_at),
+          previewText: '',
+        })),
+        ...notes.map((n) => ({
+          id: String(n.id),
+          source: 'notes' as const,
+          name: `${String(n.title)} (${String(n.notebook)})`,
+          mimeType: 'text/plain',
+          sizeBytes: String(n.content_html || '').length,
+          updatedAt: String(n.updated_at),
+          previewText: String(n.content_html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 3500),
+        })),
+      ],
     });
   });
 

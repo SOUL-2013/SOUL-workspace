@@ -17,6 +17,7 @@ interface AuthContextValue {
   enterGuestWorkspace: () => Promise<void>;
   logout: (skipRemote?: boolean) => Promise<void>;
   updatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
+  toggleFavoriteDoc: (doc: { id: string; app: AppId; title: string }) => void;
   recordAppOpen: (appId: AppId) => void;
 }
 
@@ -25,6 +26,8 @@ const DEFAULT_PREFS: UserPreferences = {
   pinnedApps: ['mail', 'writer', 'sheets', 'slides', 'drive', 'calendar', 'tasks', 'ai'],
   appOrder: ['mail', 'writer', 'sheets', 'slides', 'database', 'drive', 'calendar', 'connect', 'notes', 'forms', 'tasks', 'pdf', 'contacts', 'whiteboard', 'ai'],
   recentApps: [],
+  favoriteDocs: [],
+  activeWorkspace: 'SOUL Core',
   notificationPrefs: { email: true, tasks: true, calendar: true, connect: true },
 };
 
@@ -201,6 +204,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const toggleFavoriteDoc = (doc: { id: string; app: AppId; title: string }) => {
+    const current = preferences.favoriteDocs || [];
+    const exists = current.some((f) => f.id === doc.id && f.app === doc.app);
+    const next = exists
+      ? current.filter((f) => !(f.id === doc.id && f.app === doc.app))
+      : [doc, ...current].slice(0, 20);
+    updatePreferences({ favoriteDocs: next });
+  };
+
   const recordAppOpen = (appId: AppId) => {
     if (appId === 'home' || appId === 'settings') return;
     const filtered = preferences.recentApps.filter((a) => a !== appId);
@@ -224,6 +236,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         enterGuestWorkspace,
         logout,
         updatePreferences,
+        toggleFavoriteDoc,
         recordAppOpen,
       }}
     >

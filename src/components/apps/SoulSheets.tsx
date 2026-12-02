@@ -24,16 +24,23 @@ import {
   Check,
   X,
   Home,
+  Lock,
+  Unlock,
+  Tag,
+  ShieldCheck,
+  Printer,
+  Layers,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { SoulAppLogo } from '../common/SoulAppLogo';
 import {
+  buildPivotSummary,
   colIndexToLetter,
   evaluateSheet,
   formatCellRef,
   parseCellRef,
-  shiftFormulaRefs,
+  smartAutoFillValue,
   type CellData,
   type CellMap,
   type ConditionalRule,
@@ -44,6 +51,8 @@ interface Workbook {
   id: string;
   title: string;
   sheets: SheetTab[];
+  namedRanges?: Record<string, string>;
+  protectedSheets?: string[];
   updated_at: string;
 }
 
@@ -287,6 +296,8 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
   const [activeId, setActiveId] = useState('');
   const [title, setTitle] = useState('');
   const [sheets, setSheets] = useState<SheetTab[]>([]);
+  const [namedRanges, setNamedRanges] = useState<Record<string, string>>({});
+  const [protectedSheets, setProtectedSheets] = useState<string[]>([]);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [selectedCell, setSelectedCell] = useState('A1');
   const [rangeEndCell, setRangeEndCell] = useState<string | null>(null);
@@ -298,7 +309,7 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
   const [history, setHistory] = useState<SheetTab[][]>([]);
   const [redoStack, setRedoStack] = useState<SheetTab[][]>([]);
   const [showChart, setShowChart] = useState(false);
-  const [chartType, setChartType] = useState<'bar' | 'line'>('bar');
+  const [chartType, setChartType] = useState<'bar' | 'line' | 'pie'>('bar');
   const [chartCol, setChartCol] = useState('B');
   const [labelCol, setLabelCol] = useState('A');
   const [findOpen, setFindOpen] = useState(false);
@@ -306,7 +317,22 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
   const [replaceQuery, setReplaceQuery] = useState('');
   const [filterText, setFilterText] = useState('');
   const [showGridlines, setShowGridlines] = useState(true);
+  const [printLayout, setPrintLayout] = useState(false);
   const [rulesDrawerOpen, setRulesDrawerOpen] = useState(false);
+  const [namedDrawerOpen, setNamedDrawerOpen] = useState(false);
+  const [newNamedKey, setNewNamedKey] = useState('');
+  const [newNamedRef, setNewNamedRef] = useState('');
+  const [validationOpen, setValidationOpen] = useState(false);
+  const [valRuleType, setValRuleType] = useState<'none' | 'list' | 'number'>('list');
+  const [valListStr, setValListStr] = useState('Approved, Pending, Rejected');
+  const [valMinStr, setValMinStr] = useState('0');
+  const [valMaxStr, setValMaxStr] = useState('10000');
+  const [pivotOpen, setPivotOpen] = useState(false);
+  const [pivotRowCol, setPivotRowCol] = useState('A');
+  const [pivotValCol, setPivotValCol] = useState('B');
+  const [pivotAgg, setPivotAgg] = useState<'sum' | 'count' | 'avg' | 'min' | 'max'>('sum');
+  const [sortAsc, setSortAsc] = useState(true);
+  const [sheetAlert, setSheetAlert] = useState('');
   const [newRuleOp, setNewRuleOp] = useState<ConditionalRule['operator']>('gt');
   const [newRuleVal, setNewRuleVal] = useState('10000');
   const [newRuleBg, setNewRuleBg] = useState('#dcfce7');
@@ -339,21 +365,38 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
     setTitle(wb.title);
     const loadedSheets = wb.sheets.length ? wb.sheets : [{ id: 's1', name: 'Sheet1', cells: {} }];
     setSheets(loadedSheets);
+    setNamedRanges(wb.namedRanges || {});
+    setProtectedSheets(wb.protectedSheets || []);
     setActiveSheetIdx(0);
     setSelectedCell('A1');
     setRangeEndCell(null);
     setFormulaInput(loadedSheets[0]?.cells['A1']?.raw || '');
     setHistory([]);
     setRedoStack([]);
+    setSheetAlert('');
     if (exitPortal) {
       setShowPortal(false);
     }
   };
 
   const currentSheet = sheets[activeSheetIdx] || { id: 's1', name: 'Sheet1', cells: {} };
-  const evaluated = useMemo(() => evaluateSheet(currentSheet.cells), [currentSheet.cells]);
+  const isSheetProtected = protectedSheets.includes(currentSheet.id);
+  const evaluated = useMemo(
+    () =>
+      evaluateSheet(currentSheet.cells, {
+        allSheets: sheets,
+        activeSheetName: currentSheet.name,
+        namedRanges,
+      }),
+    [currentSheet.cells, currentSheet.name, sheets, namedRanges]
+  );
 
-  const persistWorkbook = (nextTitle: string, nextSheets: SheetTab[]) => {
+  const persistWorkbook = (
+    nextTitle: string,
+    nextSheets: SheetTab[],
+    nextNamed: Record<string, string> = namedRanges,
+    nextProtected: string[] = protectedSheets
+  ) => {
     if (!activeId) return;
     setSavingState('saving');
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
@@ -361,7 +404,12 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
       try {
         const res = await apiFetch<{ spreadsheet: Workbook }>(`/api/sheets/${activeId}`, {
           method: 'PUT',
-          body: JSON.stringify({ title: nextTitle, sheets: nextSheets }),
+          body: JSON.stringify({
+            title: nextTitle,
+            sheets: nextSheets,
+            namedRanges: nextNamed,
+            protectedSheets: nextProtected,
+          }),
         });
         setWorkbooks((prev) => prev.map((w) => (w.id === activeId ? res.spreadsheet : w)));
       } finally {
@@ -371,6 +419,11 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
   };
 
   const commitSheets = (updater: (prev: SheetTab[]) => SheetTab[]) => {
+    if (isSheetProtected) {
+      setSheetAlert(`Worksheet "${currentSheet.name}" is protected. Unlock it under View -> Protect Sheet to edit.`);
+      return;
+    }
+    setSheetAlert('');
     setHistory((h) => [...h.slice(-20), sheets]);
     setRedoStack([]);
     const next = updater(sheets);
@@ -424,10 +477,38 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
   };
 
   const handleFormulaCommit = () => {
+    const existing = currentSheet.cells[selectedCell] || { raw: '' };
+    if (existing.raw === formulaInput) return;
+    if (isSheetProtected) {
+      setSheetAlert(`Worksheet "${currentSheet.name}" is protected and cannot be edited.`);
+      setFormulaInput(existing.raw);
+      return;
+    }
+    if (existing.validation && formulaInput !== '' && !formulaInput.startsWith('=')) {
+      if (existing.validation.type === 'list' && existing.validation.listValues?.length) {
+        if (!existing.validation.listValues.includes(formulaInput)) {
+          setSheetAlert(`Validation Error (${selectedCell}): Must be one of [${existing.validation.listValues.join(', ')}]`);
+          setFormulaInput(existing.raw);
+          return;
+        }
+      } else if (existing.validation.type === 'number') {
+        const num = Number(formulaInput);
+        if (
+          Number.isNaN(num) ||
+          (existing.validation.min !== undefined && num < existing.validation.min) ||
+          (existing.validation.max !== undefined && num > existing.validation.max)
+        ) {
+          setSheetAlert(
+            `Validation Error (${selectedCell}): Enter a number between ${existing.validation.min ?? '-∞'} and ${existing.validation.max ?? '∞'}`
+          );
+          setFormulaInput(existing.raw);
+          return;
+        }
+      }
+    }
     commitSheets((prev) =>
       prev.map((s, idx) => {
         if (idx !== activeSheetIdx) return s;
-        const existing = s.cells[selectedCell] || { raw: '' };
         return {
           ...s,
           cells: {
@@ -633,7 +714,7 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
           const targetRef = `${col}${startRow + offset}`;
           nextCells[targetRef] = {
             ...(s.cells[selectedCell] || { raw: '' }),
-            raw: sourceRaw.startsWith('=') ? shiftFormulaRefs(sourceRaw, 0, offset) : sourceRaw,
+            raw: smartAutoFillValue(sourceRaw, offset, 0, offset),
           };
         }
         return { ...s, cells: nextCells };
@@ -641,7 +722,7 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
     );
   };
 
-  const handleSortBySelectedCol = () => {
+  const handleSortBySelectedCol = (asc = sortAsc) => {
     const match = /^([A-Z]+)(\d+)$/.exec(selectedCell);
     if (!match) return;
     const colLetter = match[1];
@@ -665,7 +746,12 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
         });
       }
     }
-    rowData.sort((a, b) => a.sortVal.localeCompare(b.sortVal, undefined, { numeric: true }));
+    rowData.sort((a, b) =>
+      asc
+        ? a.sortVal.localeCompare(b.sortVal, undefined, { numeric: true })
+        : b.sortVal.localeCompare(a.sortVal, undefined, { numeric: true })
+    );
+    setSortAsc(!asc);
     commitSheets((prev) =>
       prev.map((s, idx) => {
         if (idx !== activeSheetIdx) return s;
@@ -1202,6 +1288,7 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
                       <option value="currency">$ Currency</option>
                       <option value="percent">% Percent</option>
                       <option value="number">1,234 Number</option>
+                      <option value="date">Date</option>
                     </select>
 
                     <button type="button" onClick={handleToggleMerge} className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1" title="Shift+Click a range then click Merge">
@@ -1225,19 +1312,31 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
                     <button type="button" onClick={() => setRulesDrawerOpen((v) => !v)} className={`px-2.5 py-1 rounded border flex items-center gap-1 ${rulesDrawerOpen ? 'bg-[#107C41] text-white border-[#107C41]' : 'border-slate-200 dark:border-slate-700'}`}>
                       <Sparkles className="w-3.5 h-3.5" /> Conditional Rules ({(currentSheet.conditionalRules || []).length})
                     </button>
+                    <button type="button" onClick={() => { setNewNamedRef(selectionLabel); setNamedDrawerOpen((v) => !v); }} className={`px-2.5 py-1 rounded border flex items-center gap-1 ${namedDrawerOpen ? 'bg-[#107C41] text-white border-[#107C41]' : 'border-slate-200 dark:border-slate-700'}`}>
+                      <Tag className="w-3.5 h-3.5" /> Named Ranges ({Object.keys(namedRanges).length})
+                    </button>
+                    <button type="button" onClick={() => setPivotOpen((v) => !v)} className={`px-2.5 py-1 rounded border flex items-center gap-1 ${pivotOpen ? 'bg-[#107C41] text-white border-[#107C41]' : 'border-slate-200 dark:border-slate-700'}`}>
+                      <Layers className="w-3.5 h-3.5" /> Pivot Table
+                    </button>
                   </>
                 )}
 
                 {ribbonTab === 'data' && (
                   <>
                     <button type="button" onClick={handleAutoFillDown} className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">
-                      Fill Down (4 Rows)
+                      Smart Fill Down (4 Rows)
                     </button>
-                    <button type="button" onClick={handleSortBySelectedCol} className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1">
-                      <ArrowUpDown className="w-3.5 h-3.5" /> Sort A-Z by Column
+                    <button type="button" onClick={() => handleSortBySelectedCol(sortAsc)} className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1">
+                      <ArrowUpDown className="w-3.5 h-3.5" /> Sort {sortAsc ? 'A-Z' : 'Z-A'}
                     </button>
-                    <button type="button" onClick={() => setFindOpen((v) => !v)} className="px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1">
+                    <button type="button" onClick={() => setFindOpen((v) => !v)} className={`px-2.5 py-1 rounded border flex items-center gap-1 ${findOpen ? 'bg-[#107C41] text-white border-[#107C41]' : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
                       <Search className="w-3.5 h-3.5" /> Find & Replace
+                    </button>
+                    <button type="button" onClick={() => setValidationOpen((v) => !v)} className={`px-2.5 py-1 rounded border flex items-center gap-1 ${validationOpen ? 'bg-[#107C41] text-white border-[#107C41]' : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
+                      <ShieldCheck className="w-3.5 h-3.5" /> Data Validation
+                    </button>
+                    <button type="button" onClick={() => setPivotOpen((v) => !v)} className={`px-2.5 py-1 rounded border flex items-center gap-1 ${pivotOpen ? 'bg-[#107C41] text-white border-[#107C41]' : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
+                      <Layers className="w-3.5 h-3.5" /> Pivot Summary
                     </button>
                   </>
                 )}
@@ -1259,11 +1358,55 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
                     </button>
                     <button
                       type="button"
+                      onClick={() =>
+                        commitSheets((prev) =>
+                          prev.map((s, idx) =>
+                            idx === activeSheetIdx ? { ...s, frozenCols: s.frozenCols ? 0 : 1 } : s
+                          )
+                        )
+                      }
+                      className={`px-2.5 py-1 rounded border flex items-center gap-1 ${currentSheet.frozenCols ? 'bg-[#107C41] text-white border-[#107C41]' : 'border-slate-200 dark:border-slate-700'}`}
+                    >
+                      <Snowflake className="w-3.5 h-3.5" /> Freeze First Col
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setShowGridlines((v) => !v)}
                       className={`px-2.5 py-1 rounded border flex items-center gap-1 ${showGridlines ? 'bg-[#107C41] text-white border-[#107C41]' : 'border-slate-200 dark:border-slate-700'}`}
                     >
                       <Grid className="w-3.5 h-3.5" /> Gridlines
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextProt = isSheetProtected
+                          ? protectedSheets.filter((id) => id !== currentSheet.id)
+                          : [...protectedSheets, currentSheet.id];
+                        setProtectedSheets(nextProt);
+                        setSheetAlert('');
+                        persistWorkbook(title, sheets, namedRanges, nextProt);
+                      }}
+                      className={`px-2.5 py-1 rounded border flex items-center gap-1 ${isSheetProtected ? 'bg-amber-600 text-white border-amber-600' : 'border-slate-200 dark:border-slate-700'}`}
+                    >
+                      {isSheetProtected ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                      {isSheetProtected ? 'Sheet Locked (Unlock)' : 'Protect Sheet'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrintLayout((v) => !v)}
+                      className={`px-2.5 py-1 rounded border flex items-center gap-1 ${printLayout ? 'bg-[#107C41] text-white border-[#107C41]' : 'border-slate-200 dark:border-slate-700'}`}
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Print Layout
+                    </button>
+                    {printLayout && (
+                      <button
+                        type="button"
+                        onClick={() => window.print()}
+                        className="px-2.5 py-1 rounded bg-[#107C41] text-white font-medium"
+                      >
+                        Print Sheet
+                      </button>
+                    )}
                   </>
                 )}
               </div>
@@ -1290,10 +1433,9 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
               <div className="flex items-center gap-1 text-[11px] shrink-0">
                 {[
                   { label: 'SUM', fn: '=SUM(B2:B4)' },
-                  { label: 'AVG', fn: '=AVERAGE(B2:B4)' },
-                  { label: 'MIN', fn: '=MIN(B2:B4)' },
-                  { label: 'MAX', fn: '=MAX(B2:B4)' },
-                  { label: 'IF', fn: '=IF(B2>0,"Yes","No")' },
+                  { label: 'XLOOKUP', fn: '=XLOOKUP("Target", A2:A5, B2:B5, 0)' },
+                  { label: 'SUMIF', fn: '=SUMIF(A2:A5, "East", B2:B5)' },
+                  { label: 'IFS', fn: '=IFS(B2>100,"High",B2<=100,"Low")' },
                 ].map((chip) => (
                   <button
                     key={chip.label}
@@ -1330,11 +1472,172 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
               />
             </div>
 
+            {sheetAlert && (
+              <div className="px-4 py-2 border-b border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-xs flex items-center justify-between">
+                <span>{sheetAlert}</span>
+                <button type="button" onClick={() => setSheetAlert('')} className="hover:opacity-75"><X className="w-3.5 h-3.5" /></button>
+              </div>
+            )}
+
             {findOpen && (
               <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161A24] flex items-center gap-2 text-xs">
                 <input type="text" placeholder="Find..." value={findQuery} onChange={(e) => setFindQuery(e.target.value)} className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
                 <input type="text" placeholder="Replace..." value={replaceQuery} onChange={(e) => setReplaceQuery(e.target.value)} className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
                 <button type="button" onClick={handleFindReplace} className="px-3 py-1 rounded bg-[#107C41] text-white font-medium">Replace All</button>
+              </div>
+            )}
+
+            {/* Named Ranges Drawer */}
+            {namedDrawerOpen && (
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161A24] space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">Named Ranges (Use directly inside formulas like =SUM(SALES))</span>
+                  <button type="button" onClick={() => setNamedDrawerOpen(false)}><X className="w-3.5 h-3.5" /></button>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const cleanName = newNamedKey.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '');
+                    if (!cleanName || !newNamedRef.trim()) return;
+                    const nextNamed = { ...namedRanges, [cleanName]: newNamedRef.trim() };
+                    setNamedRanges(nextNamed);
+                    setNewNamedKey('');
+                    persistWorkbook(title, sheets, nextNamed);
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input type="text" required value={newNamedKey} onChange={(e) => setNewNamedKey(e.target.value)} placeholder="Name e.g. TAX_RATE" className="w-36 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017] font-mono uppercase" />
+                  <input type="text" required value={newNamedRef} onChange={(e) => setNewNamedRef(e.target.value)} placeholder="Range e.g. B2:B5 or Sheet2!A1" className="w-48 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017] font-mono" />
+                  <button type="submit" className="px-3 py-1 rounded bg-[#107C41] text-white font-medium">Save Name</button>
+                </form>
+                {Object.keys(namedRanges).length > 0 && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {Object.entries(namedRanges).map(([k, v]) => (
+                      <div key={k} className="flex items-center gap-1.5 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 font-mono">
+                        <span className="font-semibold text-[#107C41] dark:text-emerald-400">{k}</span>
+                        <span className="text-slate-400">= {v}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const copy = { ...namedRanges };
+                            delete copy[k];
+                            setNamedRanges(copy);
+                            persistWorkbook(title, sheets, copy);
+                          }}
+                          className="text-red-500"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Data Validation Drawer */}
+            {validationOpen && (
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161A24] space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold">Data Validation Rules (Selection: {selectionLabel})</span>
+                  <button type="button" onClick={() => setValidationOpen(false)}><X className="w-3.5 h-3.5" /></button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select value={valRuleType} onChange={(e) => setValRuleType(e.target.value as 'none' | 'list' | 'number')} className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]">
+                    <option value="list">Dropdown List</option>
+                    <option value="number">Number Range</option>
+                    <option value="none">Clear Validation</option>
+                  </select>
+                  {valRuleType === 'list' && (
+                    <input type="text" value={valListStr} onChange={(e) => setValListStr(e.target.value)} placeholder="Comma-separated items" className="w-64 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
+                  )}
+                  {valRuleType === 'number' && (
+                    <>
+                      <input type="number" value={valMinStr} onChange={(e) => setValMinStr(e.target.value)} placeholder="Min" className="w-24 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
+                      <input type="number" value={valMaxStr} onChange={(e) => setValMaxStr(e.target.value)} placeholder="Max" className="w-24 px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]" />
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (valRuleType === 'none') {
+                        updateSelectedCells({ validation: undefined });
+                      } else if (valRuleType === 'list') {
+                        const listValues = valListStr.split(',').map((s) => s.trim()).filter(Boolean);
+                        updateSelectedCells({ validation: { type: 'list', listValues } });
+                      } else {
+                        updateSelectedCells({
+                          validation: {
+                            type: 'number',
+                            min: valMinStr !== '' ? Number(valMinStr) : undefined,
+                            max: valMaxStr !== '' ? Number(valMaxStr) : undefined,
+                          },
+                        });
+                      }
+                      setValidationOpen(false);
+                    }}
+                    className="px-3 py-1 rounded bg-[#107C41] text-white font-medium"
+                  >
+                    Apply Rule
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Pivot Summary Drawer */}
+            {pivotOpen && (
+              <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#161A24] space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold">Pivot Summary</span>
+                    <label className="flex items-center gap-1">Group Col <input value={pivotRowCol} onChange={(e) => setPivotRowCol(e.target.value.toUpperCase())} className="w-10 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017] font-mono" /></label>
+                    <label className="flex items-center gap-1">Value Col <input value={pivotValCol} onChange={(e) => setPivotValCol(e.target.value.toUpperCase())} className="w-10 px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017] font-mono" /></label>
+                    <select value={pivotAgg} onChange={(e) => setPivotAgg(e.target.value as typeof pivotAgg)} className="px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]">
+                      <option value="sum">Sum</option>
+                      <option value="avg">Average</option>
+                      <option value="count">Count</option>
+                      <option value="min">Min</option>
+                      <option value="max">Max</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rows = buildPivotSummary(evaluated, pivotRowCol, pivotValCol, pivotAgg, ROWS);
+                        const cells: CellMap = {
+                          A1: { raw: `${pivotRowCol} Group`, bold: true, bg: '#107C41', color: '#ffffff' },
+                          B1: { raw: `${pivotAgg.toUpperCase()}(${pivotValCol})`, bold: true, align: 'right', bg: '#107C41', color: '#ffffff' },
+                          C1: { raw: 'Count', bold: true, align: 'right', bg: '#107C41', color: '#ffffff' },
+                        };
+                        rows.forEach((p, idx) => {
+                          const r = idx + 2;
+                          cells[`A${r}`] = { raw: p.group };
+                          cells[`B${r}`] = { raw: String(p.value), align: 'right' };
+                          cells[`C${r}`] = { raw: String(p.count), align: 'right' };
+                        });
+                        const newTab: SheetTab = { id: `pivot-${Date.now()}`, name: `Pivot_${sheets.length + 1}`, cells, frozenRows: 1 };
+                        const next = [...sheets, newTab];
+                        commitSheets(() => next);
+                        setActiveSheetIdx(next.length - 1);
+                      }}
+                      className="px-2.5 py-1 rounded bg-[#107C41] text-white font-medium"
+                    >
+                      Insert Pivot Sheet
+                    </button>
+                  </div>
+                  <button type="button" onClick={() => setPivotOpen(false)}><X className="w-3.5 h-3.5" /></button>
+                </div>
+                <div className="max-h-36 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 dark:bg-slate-900">
+                      <tr><th className="px-3 py-1.5">Group ({pivotRowCol})</th><th className="px-3 py-1.5 text-right">{pivotAgg.toUpperCase()} ({pivotValCol})</th><th className="px-3 py-1.5 text-right">Rows</th></tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {buildPivotSummary(evaluated, pivotRowCol, pivotValCol, pivotAgg, ROWS).map((row) => (
+                        <tr key={row.group}><td className="px-3 py-1 font-medium">{row.group}</td><td className="px-3 py-1 text-right font-mono">{row.value}</td><td className="px-3 py-1 text-right font-mono">{row.count}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
 
@@ -1390,6 +1693,7 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
                   <div className="flex items-center gap-1">
                     <button type="button" onClick={() => setChartType('bar')} className={`px-2 py-0.5 rounded ${chartType === 'bar' ? 'bg-[#107C41] text-white' : 'border border-slate-200 dark:border-slate-700'}`}>Bar</button>
                     <button type="button" onClick={() => setChartType('line')} className={`px-2 py-0.5 rounded ${chartType === 'line' ? 'bg-[#107C41] text-white' : 'border border-slate-200 dark:border-slate-700'}`}>Line</button>
+                    <button type="button" onClick={() => setChartType('pie')} className={`px-2 py-0.5 rounded ${chartType === 'pie' ? 'bg-[#107C41] text-white' : 'border border-slate-200 dark:border-slate-700'}`}>Pie</button>
                   </div>
                 </div>
                 {chartSeries.length === 0 ? (
@@ -1408,7 +1712,7 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
                       );
                     })}
                   </div>
-                ) : (
+                ) : chartType === 'line' ? (
                   <div className="h-36 w-full max-w-2xl">
                     <svg viewBox="0 0 420 120" className="w-full h-full overflow-visible">
                       {(() => {
@@ -1433,13 +1737,50 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
                       })()}
                     </svg>
                   </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-6">
+                    <svg viewBox="0 0 120 120" className="w-32 h-32 shrink-0">
+                      {(() => {
+                        const palette = ['#107C41', '#0078D4', '#0F766E', '#D97706', '#7C3AED', '#DC2626'];
+                        const total = chartSeries.reduce((a, b) => a + Math.abs(b.value), 0) || 1;
+                        let cum = 0;
+                        return chartSeries.map((pt, i) => {
+                          const frac = Math.abs(pt.value) / total;
+                          const startAngle = cum * 2 * Math.PI - Math.PI / 2;
+                          cum += frac;
+                          const endAngle = cum * 2 * Math.PI - Math.PI / 2;
+                          const largeArc = frac > 0.5 ? 1 : 0;
+                          const x1 = 60 + 52 * Math.cos(startAngle);
+                          const y1 = 60 + 52 * Math.sin(startAngle);
+                          const x2 = 60 + 52 * Math.cos(endAngle);
+                          const y2 = 60 + 52 * Math.sin(endAngle);
+                          const d =
+                            chartSeries.length === 1
+                              ? 'M60,8 A52,52 0 1,1 59.9,8 Z'
+                              : `M60,60 L${x1},${y1} A52,52 0 ${largeArc},1 ${x2},${y2} Z`;
+                          return <path key={i} d={d} fill={palette[i % palette.length]} />;
+                        });
+                      })()}
+                    </svg>
+                    <div className="flex flex-col gap-1 text-xs">
+                      {chartSeries.map((pt, i) => {
+                        const palette = ['#107C41', '#0078D4', '#0F766E', '#D97706', '#7C3AED', '#DC2626'];
+                        return (
+                          <div key={i} className="flex items-center gap-2">
+                            <span className="w-3 h-3 rounded-sm shrink-0" style={{ backgroundColor: palette[i % palette.length] }} />
+                            <span>{pt.label}: <strong className="font-mono">{pt.value}</strong></span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
 
             {/* Spreadsheet Grid */}
-            <div className="flex-1 overflow-auto bg-white dark:bg-[#0D1017]">
-              <table className="border-collapse text-xs table-fixed">
+            <div className={`flex-1 overflow-auto ${printLayout ? 'p-6 bg-slate-200 dark:bg-slate-900' : 'bg-white dark:bg-[#0D1017]'}`}>
+              <table className={`border-collapse text-xs table-fixed ${printLayout ? 'bg-white dark:bg-[#141821] shadow-xl mx-auto' : ''}`}>
                 <thead>
                   <tr>
                     <th className="w-10 h-7 bg-[#F3F4F6] dark:bg-[#141821] border border-slate-200 dark:border-slate-800 sticky top-0 left-0 z-20" />
@@ -1490,6 +1831,7 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
                           const cell = currentSheet.cells[ref];
                           const ev = evaluated[ref];
                           const isPrimary = selectedCell === ref;
+                          const isFrozenCol = Boolean(currentSheet.frozenCols && c < currentSheet.frozenCols);
                           const inSelRange =
                             c >= selectionBounds.minCol &&
                             c <= selectionBounds.maxCol &&
@@ -1517,24 +1859,57 @@ export function SoulSheets({ initialWorkbookId }: { initialWorkbookId?: string }
                                   : ''
                               } ${cell?.bold ? 'font-bold' : ''} ${cell?.italic ? 'italic' : ''} ${
                                 cell?.align === 'right' ? 'text-right' : cell?.align === 'center' ? 'text-center' : 'text-left'
-                              } ${isFrozenRow ? 'sticky top-7 z-10 bg-slate-50 dark:bg-[#141821]' : ''}`}
+                              } ${isFrozenRow ? 'sticky top-7 z-10 bg-slate-50 dark:bg-[#141821]' : ''} ${
+                                isFrozenCol ? 'sticky left-10 z-10 bg-slate-50 dark:bg-[#141821]' : ''
+                              }`}
                             >
                               {isPrimary ? (
-                                <input
-                                  type="text"
-                                  aria-label={`Cell ${ref}`}
-                                  value={formulaInput}
-                                  onChange={(e) => setFormulaInput(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      handleFormulaCommit();
-                                      const nextRef = formatCellRef(c, Math.min(ROWS - 1, r + 1));
-                                      handleSelectCell(nextRef);
-                                    }
-                                  }}
-                                  onBlur={handleFormulaCommit}
-                                  className="w-full h-full bg-transparent outline-none font-mono text-xs"
-                                />
+                                cell?.validation?.type === 'list' && cell.validation.listValues?.length ? (
+                                  <select
+                                    aria-label={`Cell ${ref}`}
+                                    value={formulaInput}
+                                    onChange={(e) => {
+                                      const v = e.target.value;
+                                      setFormulaInput(v);
+                                      commitSheets((prev) =>
+                                        prev.map((s, idx) =>
+                                          idx !== activeSheetIdx
+                                            ? s
+                                            : {
+                                                ...s,
+                                                cells: {
+                                                  ...s.cells,
+                                                  [ref]: { ...(s.cells[ref] || { raw: '' }), raw: v },
+                                                },
+                                              }
+                                        )
+                                      );
+                                    }}
+                                    className="w-full h-full bg-transparent outline-none font-mono text-xs"
+                                  >
+                                    <option value="">-- Select --</option>
+                                    {cell.validation.listValues.map((opt) => (
+                                      <option key={opt} value={opt}>{opt}</option>
+                                    ))}
+                                  </select>
+                                ) : (
+                                  <input
+                                    type="text"
+                                    aria-label={`Cell ${ref}`}
+                                    value={formulaInput}
+                                    readOnly={isSheetProtected}
+                                    onChange={(e) => setFormulaInput(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        handleFormulaCommit();
+                                        const nextRef = formatCellRef(c, Math.min(ROWS - 1, r + 1));
+                                        handleSelectCell(nextRef);
+                                      }
+                                    }}
+                                    onBlur={handleFormulaCommit}
+                                    className="w-full h-full bg-transparent outline-none font-mono text-xs"
+                                  />
+                                )
                               ) : (
                                 display
                               )}

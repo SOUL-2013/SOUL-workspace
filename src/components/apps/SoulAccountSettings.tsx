@@ -1,7 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { Key, Monitor, Trash2, MailCheck, CheckCircle2, Sun, Moon } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Key, Monitor, Trash2, MailCheck, CheckCircle2, Sun, Moon, Upload, Layers } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { apiFetch } from '../../lib/api';
+
+const AVATAR_PRESETS = [
+  '/src/assets/images/avatar_soul_member_1796019923491.jpg',
+  'https://api.dicebear.com/9.x/glass/svg?seed=SOUL-Alpha',
+  'https://api.dicebear.com/9.x/glass/svg?seed=SOUL-Orbit',
+  'https://api.dicebear.com/9.x/shapes/svg?seed=SOUL-Lab',
+];
 
 interface SessionRow {
   id: string;
@@ -29,6 +36,30 @@ export function SoulAccountSettings() {
 
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const avatarFileRef = useRef<HTMLInputElement>(null);
+
+  const handleAvatarFile = (file?: File | null) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        setAvatarUrl(canvas.toDataURL('image/jpeg', 0.85));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  };
 
   const loadSessions = async () => {
     try {
@@ -208,8 +239,70 @@ export function SoulAccountSettings() {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium mb-1">Profile Picture URL (HTTPS or workspace asset)</label>
+          {/* Workspace Context */}
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <label className="flex items-center gap-1.5 text-xs font-medium">
+              <Layers className="w-3.5 h-3.5 text-[#0078D4]" />
+              <span>Active Workspace Environment</span>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              {['SOUL Core', 'Engineering', 'Executive'].map((ws) => (
+                <button
+                  key={ws}
+                  type="button"
+                  onClick={() => updatePreferences({ activeWorkspace: ws })}
+                  className={`px-3 py-1.5 rounded-md border text-xs font-medium ${
+                    (preferences.activeWorkspace || 'SOUL Core') === ws
+                      ? 'border-[#0078D4] bg-[#EFF6FC] text-[#0078D4] dark:bg-blue-500/15 dark:text-blue-300'
+                      : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {ws}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <label className="block text-xs font-medium">Profile Avatar (Upload image, choose preset, or paste URL)</label>
+            <div className="flex flex-wrap items-center gap-3">
+              <img
+                src={avatarUrl || AVATAR_PRESETS[0]}
+                alt="Avatar preview"
+                referrerPolicy="no-referrer"
+                className="w-12 h-12 rounded-full object-cover border border-slate-300 dark:border-slate-700"
+              />
+              <input
+                ref={avatarFileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => handleAvatarFile(e.target.files?.[0])}
+              />
+              <button
+                type="button"
+                onClick={() => avatarFileRef.current?.click()}
+                className="px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 text-xs font-medium flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Upload Photo
+              </button>
+              <div className="flex items-center gap-1.5">
+                {AVATAR_PRESETS.map((preset, idx) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    aria-label={`Use avatar preset ${idx + 1}`}
+                    onClick={() => setAvatarUrl(preset)}
+                    className={`w-8 h-8 rounded-full overflow-hidden border-2 transition ${
+                      avatarUrl === preset ? 'border-[#0078D4]' : 'border-transparent opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={preset} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                  </button>
+                ))}
+              </div>
+            </div>
             <input
               type="text"
               value={avatarUrl}

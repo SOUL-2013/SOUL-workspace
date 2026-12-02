@@ -22,6 +22,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ArrowRight,
+  Star,
+  Keyboard,
+  Layers,
+  ChevronDown,
+  Trash2,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -45,13 +50,15 @@ interface SearchHit {
   updated_at: string;
 }
 
+const PRESET_WORKSPACES = ['SOUL Core', 'Engineering', 'Executive'];
+
 export function WorkspaceShell({
   activeApp,
   onSelectApp,
   onOpenLauncher,
   children,
 }: WorkspaceShellProps) {
-  const { user, systemConfig, logout, updatePreferences, preferences } = useAuth();
+  const { user, systemConfig, logout, updatePreferences, toggleFavoriteDoc, preferences } = useAuth();
   const { theme, toggleTheme } = useTheme();
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -61,12 +68,18 @@ export function WorkspaceShell({
   const [searchOpen, setSearchOpen] = useState(false);
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
   const [waffleOpen, setWaffleOpen] = useState(false);
+  const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false);
+  const [customWsName, setCustomWsName] = useState('');
+  const [favoritesOpen, setFavoritesOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [notifications, setNotifications] = useState<WorkspaceNotification[]>([]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const chordRef = useRef<string | null>(null);
+  const chordTimerRef = useRef<number | null>(null);
 
   const isAdmin = user?.role === 'Super Administrator' || user?.role === 'Workspace Administrator';
   const visibleApps = SOUL_APPS.filter(
@@ -79,11 +92,70 @@ export function WorkspaceShell({
         e.preventDefault();
         searchInputRef.current?.focus();
         setSearchOpen(true);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setWaffleOpen(false);
+        setCreateMenuOpen(false);
+        setNotifOpen(false);
+        setProfileOpen(false);
+        setFavoritesOpen(false);
+        setWorkspaceMenuOpen(false);
+        setSearchOpen(false);
+        setShortcutsOpen(false);
+        setHelpOpen(false);
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (inInput || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+
+      const key = e.key.toLowerCase();
+      if (chordRef.current === 'g') {
+        chordRef.current = null;
+        if (chordTimerRef.current) window.clearTimeout(chordTimerRef.current);
+        const map: Record<string, AppId> = {
+          h: 'home',
+          w: 'writer',
+          s: 'sheets',
+          p: 'slides',
+          m: 'mail',
+          d: 'drive',
+          c: 'calendar',
+          t: 'connect',
+          n: 'notes',
+          k: 'tasks',
+          a: 'ai',
+        };
+        if (map[key]) {
+          e.preventDefault();
+          onSelectApp(map[key]);
+        }
+        return;
+      }
+
+      if (key === 'g') {
+        chordRef.current = 'g';
+        if (chordTimerRef.current) window.clearTimeout(chordTimerRef.current);
+        chordTimerRef.current = window.setTimeout(() => {
+          chordRef.current = null;
+        }, 1200);
       }
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, []);
+  }, [onSelectApp]);
 
   const loadNotifications = async () => {
     try {
@@ -289,6 +361,75 @@ export function WorkspaceShell({
             <span className="font-display font-semibold text-sm truncate whitespace-nowrap">
               {activeMeta.name}
             </span>
+          </div>
+
+          {/* Workspace Environment Switcher */}
+          <div className="relative hidden xl:block">
+            <button
+              type="button"
+              onClick={() => {
+                setWorkspaceMenuOpen((v) => !v);
+                setWaffleOpen(false);
+                setCreateMenuOpen(false);
+                setNotifOpen(false);
+                setFavoritesOpen(false);
+                setProfileOpen(false);
+              }}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-[#191E29] text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-[#0078D4] whitespace-nowrap"
+            >
+              <Layers className="w-3 h-3 text-[#0078D4]" />
+              <span>{preferences.activeWorkspace || 'SOUL Core'}</span>
+              <ChevronDown className="w-3 h-3 opacity-60" />
+            </button>
+            {workspaceMenuOpen && (
+              <div className="absolute left-0 mt-1.5 w-60 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#181C26] shadow-2xl p-2 z-50 space-y-1">
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  Switch Workspace
+                </div>
+                {Array.from(new Set([...PRESET_WORKSPACES, ...(preferences.activeWorkspace ? [preferences.activeWorkspace] : [])])).map((ws) => (
+                  <button
+                    key={ws}
+                    type="button"
+                    onClick={() => {
+                      updatePreferences({ activeWorkspace: ws });
+                      setWorkspaceMenuOpen(false);
+                    }}
+                    className={`w-full px-2.5 py-1.5 rounded-lg text-left text-xs flex items-center justify-between ${
+                      (preferences.activeWorkspace || 'SOUL Core') === ws
+                        ? 'bg-[#EFF6FC] text-[#0078D4] dark:bg-blue-500/15 dark:text-blue-300 font-semibold'
+                        : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>{ws}</span>
+                    {(preferences.activeWorkspace || 'SOUL Core') === ws && <Check className="w-3.5 h-3.5" />}
+                  </button>
+                ))}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!customWsName.trim()) return;
+                    updatePreferences({ activeWorkspace: customWsName.trim() });
+                    setCustomWsName('');
+                    setWorkspaceMenuOpen(false);
+                  }}
+                  className="pt-1.5 mt-1 border-t border-slate-100 dark:border-slate-800 flex items-center gap-1"
+                >
+                  <input
+                    type="text"
+                    value={customWsName}
+                    onChange={(e) => setCustomWsName(e.target.value)}
+                    placeholder="New workspace..."
+                    className="flex-1 min-w-0 px-2 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017] text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="px-2 py-1 rounded bg-[#0078D4] text-white text-[11px] font-medium"
+                  >
+                    Use
+                  </button>
+                </form>
+              </div>
+            )}
           </div>
         </div>
 
@@ -513,6 +654,74 @@ export function WorkspaceShell({
               </div>
             )}
           </div>
+
+          {/* Starred Favorites Popover */}
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="Starred favorites"
+              title="Starred Favorites"
+              onClick={() => {
+                setFavoritesOpen((v) => !v);
+                setNotifOpen(false);
+                setCreateMenuOpen(false);
+                setProfileOpen(false);
+                setWorkspaceMenuOpen(false);
+              }}
+              className="relative p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <Star className={`w-4 h-4 ${(preferences.favoriteDocs || []).length > 0 ? 'text-amber-500' : ''}`} />
+            </button>
+            {favoritesOpen && (
+              <div className="absolute right-0 mt-1.5 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#181C26] shadow-2xl z-50">
+                <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                  <span className="text-xs font-semibold">Starred Favorites</span>
+                  <span className="text-[11px] text-slate-400">{(preferences.favoriteDocs || []).length}</span>
+                </div>
+                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                  {(preferences.favoriteDocs || []).length === 0 ? (
+                    <div className="p-4 text-xs text-slate-500 text-center">
+                      Star documents or workbooks from Dashboard Home for quick access.
+                    </div>
+                  ) : (
+                    (preferences.favoriteDocs || []).map((fav) => (
+                      <div key={`${fav.app}-${fav.id}`} className="px-3.5 py-2 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/60">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFavoritesOpen(false);
+                            onSelectApp(fav.app, fav.id);
+                          }}
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left"
+                        >
+                          <SoulAppLogo id={fav.app} size={20} />
+                          <span className="text-xs font-medium truncate">{fav.title}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Remove ${fav.title} from favorites`}
+                          onClick={() => toggleFavoriteDoc(fav)}
+                          className="p-1 text-slate-400 hover:text-red-500"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard Shortcuts (?)"
+            onClick={() => setShortcutsOpen(true)}
+            className="hidden sm:inline-flex p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <Keyboard className="w-4 h-4" />
+          </button>
 
           <button
             type="button"
@@ -772,12 +981,16 @@ export function WorkspaceShell({
               <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3.5 space-y-2 text-xs">
                 <div className="font-semibold text-slate-900 dark:text-white">Deployment & Integration Status</div>
                 <div className="flex justify-between">
-                  <span>SOUL AI (Server-Side Gemini SDK)</span>
-                  <span className="font-medium">{systemConfig.capabilities.geminiConfigured ? 'Configured' : 'API Key Not Set'}</span>
+                  <span>SOUL AI (Pollinations Zero-Key Engine)</span>
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">Active</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>SOUL AI (Optional Gemini SDK)</span>
+                  <span className="font-medium">{systemConfig.capabilities.geminiConfigured ? 'Configured' : 'Optional Key Not Set'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>SOUL Mail (SMTP Relay)</span>
-                  <span className="font-medium">{systemConfig.capabilities.smtpConfigured ? 'Configured' : 'Requires SMTP Config'}</span>
+                  <span className="font-medium">{systemConfig.capabilities.smtpConfigured ? 'Configured' : 'Local / In-Workspace Relay'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Supabase / PostgreSQL Persistence</span>
@@ -788,6 +1001,66 @@ export function WorkspaceShell({
                   </span>
                 </div>
               </div>
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHelpOpen(false);
+                    setShortcutsOpen(true);
+                  }}
+                  className="text-xs font-medium text-[#0078D4] dark:text-blue-400 hover:underline flex items-center gap-1"
+                >
+                  <Keyboard className="w-3.5 h-3.5" />
+                  View Keyboard Shortcuts
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Keyboard Shortcuts Modal */}
+      {shortcutsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#181C26] p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Keyboard className="w-4 h-4 text-[#0078D4]" />
+                <h3 className="font-display text-base font-bold">SOUL WORKSPACE Keyboard Shortcuts</h3>
+              </div>
+              <button
+                type="button"
+                aria-label="Close shortcuts dialog"
+                onClick={() => setShortcutsOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              {[
+                ['Ctrl / Cmd + K', 'Global Workspace Search'],
+                ['?', 'Toggle Shortcuts Overlay'],
+                ['Esc', 'Close Popovers & Dialogs'],
+                ['G then H', 'Go to Dashboard Home'],
+                ['G then W', 'Open SOUL Writer'],
+                ['G then S', 'Open SOUL Sheets'],
+                ['G then P', 'Open SOUL Slides'],
+                ['G then M', 'Open SOUL Mail'],
+                ['G then D', 'Open SOUL Drive'],
+                ['G then C', 'Open SOUL Calendar'],
+                ['G then N', 'Open SOUL Notes'],
+                ['G then K', 'Open SOUL Tasks'],
+                ['G then A', 'Open SOUL AI Studio'],
+                ['G then T', 'Open SOUL Connect'],
+              ].map(([keys, desc]) => (
+                <div key={keys} className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-[#11151F]">
+                  <span className="text-slate-600 dark:text-slate-300">{desc}</span>
+                  <kbd className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 font-mono text-[11px] shrink-0">
+                    {keys}
+                  </kbd>
+                </div>
+              ))}
             </div>
           </div>
         </div>

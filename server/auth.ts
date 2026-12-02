@@ -60,6 +60,7 @@ export interface AuthenticatedUser {
   privacy_discoverable: boolean;
   privacy_read_receipts: boolean;
   storage_quota_bytes: number;
+  presence_status?: string;
   created_at: string;
 }
 
@@ -165,6 +166,7 @@ function mapUserRow(row: Record<string, unknown>): AuthenticatedUser {
     privacy_discoverable: Boolean(row.privacy_discoverable),
     privacy_read_receipts: Boolean(row.privacy_read_receipts),
     storage_quota_bytes: Number(row.storage_quota_bytes || getStorageQuotaBytes()),
+    presence_status: String(row.presence_status || 'online'),
     created_at: String(row.created_at),
   };
 }
@@ -182,6 +184,8 @@ function getUserPreferencesAndStorage(userId: string) {
           appOrder: JSON.parse(String(prefsRow.app_order)),
           recentApps: JSON.parse(String(prefsRow.recent_apps)),
           notificationPrefs: JSON.parse(String(prefsRow.notification_prefs)),
+          favoriteDocs: prefsRow.favorite_docs ? JSON.parse(String(prefsRow.favorite_docs)) : [],
+          activeWorkspace: String(prefsRow.active_workspace || 'SOUL Core'),
         }
       : {
           theme: 'dark',
@@ -189,6 +193,8 @@ function getUserPreferencesAndStorage(userId: string) {
           appOrder: ['mail', 'writer', 'sheets', 'slides', 'database', 'drive', 'calendar', 'connect', 'notes', 'forms', 'tasks', 'pdf', 'contacts', 'whiteboard', 'ai'],
           recentApps: [],
           notificationPrefs: { email: true, tasks: true, calendar: true, connect: true },
+          favoriteDocs: [],
+          activeWorkspace: 'SOUL Core',
         },
     storage,
   };
@@ -500,57 +506,20 @@ export function createAuthRouter(): Router {
       return;
     }
     const user = mapUserRow(row);
-    const prefsRow = db
-      .prepare(`SELECT * FROM user_app_preferences WHERE user_id = ?`)
-      .get(user.id) as Record<string, unknown> | undefined;
-    const storage = calculateUserStorageBytes(user.id);
+    const extras = getUserPreferencesAndStorage(user.id);
     res.json({
       authenticated: true,
       user,
-      preferences: prefsRow
-        ? {
-            theme: String(prefsRow.theme),
-            pinnedApps: JSON.parse(String(prefsRow.pinned_apps)),
-            appOrder: JSON.parse(String(prefsRow.app_order)),
-            recentApps: JSON.parse(String(prefsRow.recent_apps)),
-            notificationPrefs: JSON.parse(String(prefsRow.notification_prefs)),
-          }
-        : {
-            theme: 'dark',
-            pinnedApps: ['mail', 'writer', 'sheets', 'slides', 'drive', 'calendar', 'tasks', 'ai'],
-            appOrder: ['mail', 'writer', 'sheets', 'slides', 'database', 'drive', 'calendar', 'connect', 'notes', 'forms', 'tasks', 'pdf', 'contacts', 'whiteboard', 'ai'],
-            recentApps: [],
-            notificationPrefs: { email: true, tasks: true, calendar: true, connect: true },
-          },
-      storage,
+      ...extras,
     });
   });
 
   router.get('/me', requireAuth, (req: AuthedRequest, res) => {
     const user = req.user!;
-    const prefsRow = db
-      .prepare(`SELECT * FROM user_app_preferences WHERE user_id = ?`)
-      .get(user.id) as Record<string, unknown> | undefined;
-    const storage = calculateUserStorageBytes(user.id);
-
+    const extras = getUserPreferencesAndStorage(user.id);
     res.json({
       user,
-      preferences: prefsRow
-        ? {
-            theme: String(prefsRow.theme),
-            pinnedApps: JSON.parse(String(prefsRow.pinned_apps)),
-            appOrder: JSON.parse(String(prefsRow.app_order)),
-            recentApps: JSON.parse(String(prefsRow.recent_apps)),
-            notificationPrefs: JSON.parse(String(prefsRow.notification_prefs)),
-          }
-        : {
-            theme: 'dark',
-            pinnedApps: ['mail', 'writer', 'sheets', 'slides', 'drive', 'calendar', 'tasks', 'ai'],
-            appOrder: ['mail', 'writer', 'sheets', 'slides', 'database', 'drive', 'calendar', 'connect', 'notes', 'forms', 'tasks', 'pdf', 'contacts', 'whiteboard', 'ai'],
-            recentApps: [],
-            notificationPrefs: { email: true, tasks: true, calendar: true, connect: true },
-          },
-      storage,
+      ...extras,
     });
   });
 

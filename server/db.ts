@@ -309,7 +309,91 @@ export function initDatabaseSchema(): void {
       value TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS document_versions (
+      id TEXT PRIMARY KEY,
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      content_html TEXT NOT NULL,
+      word_count INTEGER NOT NULL DEFAULT 0,
+      note TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS drive_versions (
+      id TEXT PRIMARY KEY,
+      drive_item_id TEXT NOT NULL REFERENCES drive_items(id) ON DELETE CASCADE,
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      version_number INTEGER NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      storage_path TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS mail_folders (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS mail_templates (
+      id TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      subject TEXT NOT NULL DEFAULT '',
+      body_html TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
   `);
+
+  const safeAddColumn = (table: string, column: string, definition: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+    }
+  };
+
+  safeAddColumn('users', 'presence_status', `TEXT NOT NULL DEFAULT 'online'`);
+  safeAddColumn('user_app_preferences', 'favorite_docs', `TEXT NOT NULL DEFAULT '[]'`);
+  safeAddColumn('user_app_preferences', 'active_workspace', `TEXT NOT NULL DEFAULT 'SOUL Core'`);
+  safeAddColumn('documents', 'orientation', `TEXT NOT NULL DEFAULT 'portrait'`);
+  safeAddColumn('documents', 'columns_count', `INTEGER NOT NULL DEFAULT 1`);
+  safeAddColumn('documents', 'page_border', `INTEGER NOT NULL DEFAULT 0`);
+  safeAddColumn('documents', 'comments_json', `TEXT NOT NULL DEFAULT '[]'`);
+  safeAddColumn('documents', 'suggestions_json', `TEXT NOT NULL DEFAULT '[]'`);
+  safeAddColumn('spreadsheets', 'named_ranges_json', `TEXT NOT NULL DEFAULT '{}'`);
+  safeAddColumn('spreadsheets', 'protected_sheets_json', `TEXT NOT NULL DEFAULT '[]'`);
+  safeAddColumn('presentations', 'master_json', `TEXT NOT NULL DEFAULT '{}'`);
+  safeAddColumn('drive_items', 'share_expires_at', `TEXT DEFAULT ''`);
+  safeAddColumn('drive_items', 'shared_with_json', `TEXT NOT NULL DEFAULT '[]'`);
+  safeAddColumn('mail_messages', 'scheduled_at', `TEXT DEFAULT ''`);
+  safeAddColumn('calendar_events', 'calendar_name', `TEXT NOT NULL DEFAULT 'Primary'`);
+  safeAddColumn('calendar_events', 'rsvp_status', `TEXT NOT NULL DEFAULT 'accepted'`);
+  safeAddColumn('connect_messages', 'edited_at', `TEXT DEFAULT ''`);
+  safeAddColumn('connect_messages', 'deleted', `INTEGER NOT NULL DEFAULT 0`);
+  safeAddColumn('connect_messages', 'reactions_json', `TEXT NOT NULL DEFAULT '{}'`);
+  safeAddColumn('connect_messages', 'pinned', `INTEGER NOT NULL DEFAULT 0`);
+  safeAddColumn('connect_messages', 'reply_to_id', `TEXT DEFAULT ''`);
+  safeAddColumn('connect_messages', 'meeting_url', `TEXT DEFAULT ''`);
+  safeAddColumn('notes_pages', 'tags_json', `TEXT NOT NULL DEFAULT '[]'`);
+  safeAddColumn('notes_pages', 'parent_id', `TEXT DEFAULT ''`);
+  safeAddColumn('notes_pages', 'attachments_json', `TEXT NOT NULL DEFAULT '[]'`);
+  safeAddColumn('forms', 'theme_color', `TEXT NOT NULL DEFAULT '#03787C'`);
+  safeAddColumn('forms', 'max_responses', `INTEGER NOT NULL DEFAULT 0`);
+  safeAddColumn('tasks', 'category', `TEXT NOT NULL DEFAULT 'General'`);
+  safeAddColumn('tasks', 'recurrence', `TEXT NOT NULL DEFAULT 'none'`);
+  safeAddColumn('tasks', 'reminder_at', `TEXT DEFAULT ''`);
+  safeAddColumn('tasks', 'assignee', `TEXT DEFAULT ''`);
+  safeAddColumn('tasks', 'attachments_json', `TEXT NOT NULL DEFAULT '[]'`);
+  safeAddColumn('contacts', 'avatar_url', `TEXT DEFAULT ''`);
+  safeAddColumn('contacts', 'secondary_email', `TEXT DEFAULT ''`);
+  safeAddColumn('contacts', 'secondary_phone', `TEXT DEFAULT ''`);
+  safeAddColumn('contacts', 'address', `TEXT DEFAULT ''`);
+  safeAddColumn('contacts', 'favorite', `INTEGER NOT NULL DEFAULT 0`);
+  safeAddColumn('user_databases', 'saved_queries_json', `TEXT NOT NULL DEFAULT '[]'`);
+  safeAddColumn('user_databases', 'relationships_json', `TEXT NOT NULL DEFAULT '[]'`);
 
   const now = new Date().toISOString();
   const defaultAppsStmt = db.prepare(

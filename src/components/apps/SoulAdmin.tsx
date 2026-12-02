@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Shield, Users, HardDrive, Activity, Settings, Search, Cloud, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Shield, Users, HardDrive, Activity, Settings, Search, Cloud, CheckCircle2, AlertTriangle, Download } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { SOUL_APPS, formatBytes } from '../../lib/appsRegistry';
 import { useAuth } from '../../contexts/AuthContext';
@@ -94,6 +94,22 @@ export function SoulAdmin() {
     }
   };
 
+  const handleDownloadBackup = async () => {
+    setError('');
+    try {
+      const res = await apiFetch<{ backup: unknown }>('/api/admin/backup');
+      const blob = new Blob([JSON.stringify(res.backup, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `soul-workspace-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+      setNotice('Workspace governance backup exported cleanly.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Backup export failed.');
+    }
+  };
+
   if (error && !data) {
     return (
       <div className="flex-1 bg-[#F3F4F6] dark:bg-[#0D1017] p-8 flex items-center justify-center">
@@ -129,9 +145,20 @@ export function SoulAdmin() {
   return (
     <div className="flex-1 bg-[#F3F4F6] dark:bg-[#0D1017] overflow-y-auto">
       <div className="p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
-        <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">SOUL Admin Center</h1>
-          <p className="text-sm text-slate-500">Server-verified governance, RBAC, storage telemetry, deployment readiness, and audit logs.</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">SOUL Admin Center</h1>
+            <p className="text-sm text-slate-500">Server-verified governance, RBAC, storage telemetry, deployment readiness, and audit logs.</p>
+          </div>
+          {user?.role === 'Super Administrator' && (
+            <button
+              type="button"
+              onClick={handleDownloadBackup}
+              className="px-4 py-2 rounded-md bg-[#0078D4] hover:bg-[#106EBE] text-white text-xs font-medium flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" /> Export System Backup JSON
+            </button>
+          )}
         </div>
 
         {error && <div className="p-3 rounded-md bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-600 text-xs">{error}</div>}
@@ -193,15 +220,13 @@ export function SoulAdmin() {
 
                 <div className="p-3 rounded-md bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-slate-800 space-y-1">
                   <div className="flex items-center justify-between font-semibold">
-                    <span>SOUL AI (Gemini)</span>
-                    {systemConfig.capabilities.geminiConfigured ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
-                    ) : (
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-500" />
-                    )}
+                    <span>SOUL AI (Pollinations)</span>
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                   </div>
                   <p className="text-slate-500">
-                    {systemConfig.capabilities.geminiConfigured ? 'GEMINI_API_KEY configured.' : 'Add GEMINI_API_KEY in server Secrets / Vercel Env.'}
+                    {systemConfig.capabilities.geminiConfigured
+                      ? 'Pollinations active + GEMINI_API_KEY configured.'
+                      : 'Pollinations zero-key AI active. Optional: add GEMINI_API_KEY.'}
                   </p>
                 </div>
 

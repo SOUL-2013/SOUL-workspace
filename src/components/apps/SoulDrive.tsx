@@ -21,8 +21,11 @@ import {
   Check,
   HardDrive,
   Info,
+  FolderInput,
+  History,
+  ArrowUpDown,
 } from 'lucide-react';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, getAuthToken } from '../../lib/api';
 import { formatBytes } from '../../lib/appsRegistry';
 import type { StorageSummary } from '../../types/workspace';
 
@@ -37,7 +40,48 @@ interface DriveItem {
   trashed: number;
   share_permission: string;
   share_token: string;
+  share_expires_at?: string;
+  shared_with?: string[];
   updated_at: string;
+}
+
+interface DriveVersion {
+  id: string;
+  drive_item_id: string;
+  version_number: number;
+  size_bytes: number;
+  created_at: string;
+}
+
+function uploadWithProgress(url: string, formData: FormData, onProgress: (pct: number) => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url, true);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('X-Requested-With', 'SoulWorkspace');
+    const token = getAuthToken();
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        onProgress(Math.round((ev.loaded / ev.total) * 100));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve();
+      } else {
+        try {
+          const parsed = JSON.parse(xhr.responseText);
+          reject(new Error(parsed.error || `Upload failed (${xhr.status})`));
+        } catch {
+          reject(new Error(`Upload failed (${xhr.status})`));
+        }
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error during upload.'));
+    xhr.send(formData);
+  });
 }
 
 export function SoulDrive() {
@@ -46,19 +90,31 @@ export function SoulDrive() {
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [viewFilter, setViewFilter] = useState<'all' | 'starred' | 'recent' | 'trash'>('all');
   const [layoutMode, setLayoutMode] = useState<'list' | 'grid'>('list');
+  const [sortBy, setSortBy] = useState<'name' | 'size' | 'modified' | 'type'>('name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [search, setSearch] = useState('');
-  const [uploading, setUploading] = useState(false);
+  const [uploadingName, setUploadingName] = useState('');
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [error, setError] = useState('');
+
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [previewItem, setPreviewItem] = useState<DriveItem | null>(null);
   const [previewText, setPreviewText] = useState<string>('');
   const [inspectorItem, setInspectorItem] = useState<DriveItem | null>(null);
   const [renameTarget, setRenameTarget] = useState<DriveItem | null>(null);
   const [renameInput, setRenameInput] = useState('');
+  const [moveTargets, setMoveTargets] = useState<string[]>([]);
+  const [moveDestId, setMoveDestId] = useState<string>('');
   const [shareTarget, setShareTarget] = useState<DriveItem | null>(null);
+  const [shareExpires, setShareExpires] = useState('');
+  const [shareEmailsInput, setShareEmailsInput] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
 
+  const [versionsTarget, setVersionsTarget] = useState<DriveItem | null>(null);
+  const [versions, setVersions] = useState<DriveVersion[]>([]);
+  const versionUploadRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const openPreview = async (item: DriveItem) => {
@@ -86,6 +142,7 @@ export function SoulDrive() {
     setItems(res.items);
     setStorage(res.storage);
     setShareTarget((prev) => (prev ? res.items.find((i) => i.id === prev.id) || null : null));
+    setInspectorItem((prev) => (prev ? res.items.find((i) => i.id === prev.id) || null : null));
   };
 
   useEffect(() => {
@@ -95,19 +152,21 @@ export function SoulDrive() {
   const handleUploadFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     setError('');
-    setUploading(true);
     try {
       for (const file of Array.from(fileList)) {
+        setUploadingName(file.name);
+        setUploadProgress(0);
         const fd = new FormData();
         fd.append('file', file);
         if (currentFolderId) fd.append('parent_id', currentFolderId);
-        await apiFetch('/api/drive/upload', { method: 'POST', body: fd });
+        await uploadWithProgress('/api/drive/upload', fd, setUploadProgress);
       }
       await loadDrive();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed.');
     } finally {
-      setUploading(false);
+      setUploadingName('');
+      setUploadProgress(0);
     }
   };
 
@@ -133,6 +192,28 @@ export function SoulDrive() {
       body: JSON.stringify({ name: renameInput.trim() }),
     });
     setRenameTarget(null);
+    loadDrive();
+  };
+
+  const submitMove = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (moveTargets.length === 0) return;
+    await apiFetch('/api/drive/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ ids: moveTargets, action: 'move', parent_id: moveDestId || null }),
+    });
+    setMoveTargets([]);
+    setSelectedIds([]);
+    loadDrive();
+  };
+
+  const handleBulkAction = async (action: 'trash' | 'restore' | 'delete') => {
+    if (selectedIds.length === 0) return;
+    await apiFetch('/api/drive/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ ids: selectedIds, action }),
+    });
+    setSelectedIds([]);
     loadDrive();
   };
 
@@ -162,11 +243,49 @@ export function SoulDrive() {
     loadDrive();
   };
 
-  const handleSetSharePermission = async (item: DriveItem, perm: 'private' | 'view') => {
+  const openShareModal = (item: DriveItem) => {
+    setShareTarget(item);
+    setShareExpires(item.share_expires_at ? item.share_expires_at.slice(0, 16) : '');
+    setShareEmailsInput((item.shared_with || []).join(', '));
+  };
+
+  const handleUpdateShare = async (item: DriveItem, perm: 'private' | 'view' | 'edit') => {
+    const emails = shareEmailsInput.split(',').map((s) => s.trim()).filter(Boolean);
     await apiFetch(`/api/drive/${item.id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ share_permission: perm }),
+      body: JSON.stringify({
+        share_permission: perm,
+        share_expires_at: shareExpires ? new Date(shareExpires).toISOString() : '',
+        shared_with: emails,
+      }),
     });
+    await loadDrive();
+  };
+
+  const openVersionsModal = async (item: DriveItem) => {
+    setVersionsTarget(item);
+    const res = await apiFetch<{ versions: DriveVersion[] }>(`/api/drive/${item.id}/versions`);
+    setVersions(res.versions || []);
+  };
+
+  const handleUploadNewVersion = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file || !versionsTarget) return;
+    const fd = new FormData();
+    fd.append('file', file);
+    setUploadingName(file.name);
+    setUploadProgress(0);
+    await uploadWithProgress(`/api/drive/${versionsTarget.id}/version`, fd, setUploadProgress);
+    setUploadingName('');
+    setUploadProgress(0);
+    await openVersionsModal(versionsTarget);
+    await loadDrive();
+  };
+
+  const handleRestoreVersion = async (versionId: string) => {
+    if (!versionsTarget) return;
+    await apiFetch(`/api/drive/${versionsTarget.id}/versions/${versionId}/restore`, { method: 'POST' });
+    await openVersionsModal(versionsTarget);
     await loadDrive();
   };
 
@@ -186,14 +305,31 @@ export function SoulDrive() {
     return chain;
   }, [items, currentFolderId]);
 
-  const visibleItems = items.filter((item) => {
-    if (viewFilter === 'trash') return Boolean(item.trashed);
-    if (item.trashed) return false;
-    if (viewFilter === 'starred') return Boolean(item.starred);
-    if (search.trim()) return item.name.toLowerCase().includes(search.toLowerCase());
-    if (viewFilter === 'recent') return item.item_type === 'file';
-    return item.parent_id === currentFolderId;
-  });
+  const folders = useMemo(() => items.filter((i) => i.item_type === 'folder' && !i.trashed), [items]);
+
+  const visibleItems = useMemo(() => {
+    const base = items.filter((item) => {
+      if (viewFilter === 'trash') return Boolean(item.trashed);
+      if (item.trashed) return false;
+      if (viewFilter === 'starred') return Boolean(item.starred);
+      if (search.trim()) return item.name.toLowerCase().includes(search.toLowerCase());
+      if (viewFilter === 'recent') return item.item_type === 'file';
+      return item.parent_id === currentFolderId;
+    });
+    return [...base].sort((a, b) => {
+      if (a.item_type !== b.item_type) return a.item_type === 'folder' ? -1 : 1;
+      let cmp = 0;
+      if (sortBy === 'name') cmp = a.name.localeCompare(b.name);
+      else if (sortBy === 'size') cmp = a.size_bytes - b.size_bytes;
+      else if (sortBy === 'type') cmp = a.mime_type.localeCompare(b.mime_type);
+      else cmp = a.updated_at.localeCompare(b.updated_at);
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [items, viewFilter, search, currentFolderId, sortBy, sortDir]);
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
 
   const usedPct = Math.min(100, Math.round((storage.totalBytes / Math.max(1, storage.quotaBytes)) * 100));
 
@@ -235,13 +371,25 @@ export function SoulDrive() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={uploading}
+            disabled={Boolean(uploadingName)}
             className="w-full py-2 px-3 rounded-lg bg-[#0364B8] hover:bg-[#025196] text-white text-xs font-medium flex items-center justify-center gap-2 shadow-xs"
           >
             <Upload className="w-4 h-4" />
-            <span>{uploading ? 'Uploading...' : 'Upload Files'}</span>
+            <span>{uploadingName ? `${uploadProgress}% Uploading...` : 'Upload Files'}</span>
           </button>
           <input ref={fileInputRef} type="file" multiple className="hidden" onChange={(e) => handleUploadFiles(e.target.files)} />
+
+          {uploadingName && (
+            <div className="space-y-1 text-[11px]">
+              <div className="flex justify-between text-slate-500">
+                <span className="truncate">{uploadingName}</span>
+                <span className="tabular-nums font-semibold">{uploadProgress}%</span>
+              </div>
+              <div className="h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div className="h-full bg-[#0364B8] transition-all" style={{ width: `${uploadProgress}%` }} />
+              </div>
+            </div>
+          )}
 
           <nav className="space-y-1 text-xs">
             {([
@@ -255,6 +403,7 @@ export function SoulDrive() {
                 type="button"
                 onClick={() => {
                   setViewFilter(id);
+                  setSelectedIds([]);
                   if (id === 'all') setCurrentFolderId(null);
                 }}
                 className={`w-full text-left px-3 py-2 rounded-md font-medium ${
@@ -284,13 +433,13 @@ export function SoulDrive() {
       <div className="flex-1 flex flex-col min-w-0 p-6 space-y-4 overflow-y-auto">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
-            <button type="button" onClick={() => { setViewFilter('all'); setCurrentFolderId(null); }} className="hover:text-[#0364B8]">
+            <button type="button" onClick={() => { setViewFilter('all'); setCurrentFolderId(null); setSelectedIds([]); }} className="hover:text-[#0364B8]">
               My Files
             </button>
             {breadcrumbs.map((crumb) => (
               <React.Fragment key={crumb.id}>
                 <ChevronRight className="w-4 h-4 text-slate-400" />
-                <button type="button" onClick={() => { setViewFilter('all'); setCurrentFolderId(crumb.id); }} className="hover:text-[#0364B8]">
+                <button type="button" onClick={() => { setViewFilter('all'); setCurrentFolderId(crumb.id); setSelectedIds([]); }} className="hover:text-[#0364B8]">
                   {crumb.name}
                 </button>
               </React.Fragment>
@@ -307,6 +456,28 @@ export function SoulDrive() {
                 placeholder="Search Drive..."
                 className="pl-8 pr-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141821] text-xs"
               />
+            </div>
+
+            <div className="flex items-center gap-1 text-xs">
+              <select
+                aria-label="Sort files by"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                className="px-2 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141821]"
+              >
+                <option value="name">Sort: Name</option>
+                <option value="size">Sort: Size</option>
+                <option value="modified">Sort: Modified</option>
+                <option value="type">Sort: Type</option>
+              </select>
+              <button
+                type="button"
+                aria-label="Toggle sort order"
+                onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+                className="p-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#141821]"
+              >
+                <ArrowUpDown className="w-3.5 h-3.5" />
+              </button>
             </div>
 
             <form onSubmit={handleCreateFolder} className="flex items-center gap-1.5">
@@ -333,6 +504,31 @@ export function SoulDrive() {
           </div>
         </div>
 
+        {/* Multi-Select Bulk Action Bar */}
+        {selectedIds.length > 0 && (
+          <div className="px-4 py-2 rounded-lg bg-[#EFF6FC] dark:bg-blue-950/40 border border-[#0364B8]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-semibold text-[#0364B8] dark:text-blue-300">{selectedIds.length} selected</span>
+            <div className="flex items-center gap-2">
+              {viewFilter === 'trash' ? (
+                <>
+                  <button type="button" onClick={() => handleBulkAction('restore')} className="px-2.5 py-1 rounded bg-white dark:bg-[#141821] border border-slate-300 dark:border-slate-700 font-medium">Restore Selected</button>
+                  <button type="button" onClick={() => handleBulkAction('delete')} className="px-2.5 py-1 rounded bg-red-600 text-white font-medium">Delete Permanently</button>
+                </>
+              ) : (
+                <>
+                  <button type="button" onClick={() => { setMoveTargets(selectedIds); setMoveDestId(currentFolderId || ''); }} className="px-2.5 py-1 rounded bg-white dark:bg-[#141821] border border-slate-300 dark:border-slate-700 font-medium flex items-center gap-1">
+                    <FolderInput className="w-3.5 h-3.5" /> Move To
+                  </button>
+                  <button type="button" onClick={() => handleBulkAction('trash')} className="px-2.5 py-1 rounded bg-red-600 text-white font-medium flex items-center gap-1">
+                    <Trash2 className="w-3.5 h-3.5" /> Move to Trash
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={() => setSelectedIds([])} className="px-2 py-1 text-slate-500">Clear</button>
+            </div>
+          </div>
+        )}
+
         {error && (
           <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/60 text-red-700 dark:text-red-300 text-xs">{error}</div>
         )}
@@ -341,30 +537,36 @@ export function SoulDrive() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             {visibleItems.map((item) => (
               <div key={item.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#141821] p-4 flex flex-col justify-between gap-3 hover:border-[#0364B8]/60 transition-colors">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (item.item_type === 'folder') {
-                      setCurrentFolderId(item.id);
-                      setViewFilter('all');
-                    } else {
-                      openPreview(item);
-                    }
-                  }}
-                  className="flex items-start gap-2.5 text-left"
-                >
-                  {renderFileIcon(item)}
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold truncate">{item.name}</div>
-                    <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
-                      {item.item_type === 'folder' ? 'Folder' : formatBytes(item.size_bytes)}
+                <div className="flex items-start justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (item.item_type === 'folder') {
+                        setCurrentFolderId(item.id);
+                        setViewFilter('all');
+                      } else {
+                        openPreview(item);
+                      }
+                    }}
+                    className="flex items-start gap-2.5 text-left min-w-0"
+                  >
+                    {renderFileIcon(item)}
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">{item.name}</div>
+                      <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                        {item.item_type === 'folder' ? 'Folder' : formatBytes(item.size_bytes)}
+                      </div>
                     </div>
-                  </div>
-                </button>
+                  </button>
+                  <input type="checkbox" checked={selectedIds.includes(item.id)} onChange={() => toggleSelect(item.id)} aria-label={`Select ${item.name}`} />
+                </div>
                 <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
                   <span className="text-[11px] text-slate-400 capitalize">{item.share_permission}</span>
                   <div className="flex items-center gap-1">
-                    <button type="button" aria-label={`Share ${item.name}`} onClick={() => setShareTarget(item)} className="p-1 text-slate-400 hover:text-[#0364B8]"><Share2 className="w-3.5 h-3.5" /></button>
+                    {item.item_type === 'file' && (
+                      <button type="button" aria-label={`Versions ${item.name}`} onClick={() => openVersionsModal(item)} className="p-1 text-slate-400 hover:text-[#0364B8]"><History className="w-3.5 h-3.5" /></button>
+                    )}
+                    <button type="button" aria-label={`Share ${item.name}`} onClick={() => openShareModal(item)} className="p-1 text-slate-400 hover:text-[#0364B8]"><Share2 className="w-3.5 h-3.5" /></button>
                     <button type="button" aria-label={`Rename ${item.name}`} onClick={() => { setRenameTarget(item); setRenameInput(item.name); }} className="p-1 text-slate-400 hover:text-[#0364B8]"><Pencil className="w-3.5 h-3.5" /></button>
                     <button type="button" aria-label={`Trash ${item.name}`} onClick={() => handleTrash(item, true)} className="p-1 text-slate-400 hover:text-red-500"><Trash2 className="w-3.5 h-3.5" /></button>
                   </div>
@@ -377,6 +579,14 @@ export function SoulDrive() {
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 dark:bg-[#181C26] border-b border-slate-200 dark:border-slate-800 text-slate-500">
                 <tr>
+                  <th className="px-3 py-2.5 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all"
+                      checked={visibleItems.length > 0 && selectedIds.length === visibleItems.length}
+                      onChange={(e) => setSelectedIds(e.target.checked ? visibleItems.map((i) => i.id) : [])}
+                    />
+                  </th>
                   <th className="px-4 py-2.5">Name</th>
                   <th className="px-4 py-2.5">Size</th>
                   <th className="px-4 py-2.5">Sharing</th>
@@ -387,13 +597,21 @@ export function SoulDrive() {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {visibleItems.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-12 text-center text-slate-500">
+                    <td colSpan={6} className="px-4 py-12 text-center text-slate-500">
                       Drag and drop files here or click Upload Files.
                     </td>
                   </tr>
                 ) : (
                   visibleItems.map((item) => (
                     <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="px-3 py-2.5">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${item.name}`}
+                          checked={selectedIds.includes(item.id)}
+                          onChange={() => toggleSelect(item.id)}
+                        />
+                      </td>
                       <td className="px-4 py-2.5">
                         <button
                           type="button"
@@ -415,7 +633,7 @@ export function SoulDrive() {
                         {item.item_type === 'folder' ? '—' : formatBytes(item.size_bytes)}
                       </td>
                       <td className="px-4 py-2.5 text-slate-500 capitalize">
-                        {item.share_permission === 'view' ? 'Public link' : 'Private'}
+                        {item.share_permission === 'view' ? 'Public View' : item.share_permission === 'edit' ? 'Public Edit' : 'Private'}
                       </td>
                       <td className="px-4 py-2.5 tabular-nums text-slate-500">
                         {new Date(item.updated_at).toLocaleDateString()}
@@ -428,14 +646,22 @@ export function SoulDrive() {
                                 <Star className="w-3.5 h-3.5" />
                               </button>
                               {item.item_type === 'file' && (
-                                <a href={downloadUrl(item.id)} download={item.name} aria-label={`Download ${item.name}`} className="p-1 rounded text-slate-500 hover:text-[#0364B8]">
-                                  <Download className="w-3.5 h-3.5" />
-                                </a>
+                                <>
+                                  <a href={downloadUrl(item.id)} download={item.name} aria-label={`Download ${item.name}`} className="p-1 rounded text-slate-500 hover:text-[#0364B8]">
+                                    <Download className="w-3.5 h-3.5" />
+                                  </a>
+                                  <button type="button" aria-label={`Version history ${item.name}`} onClick={() => openVersionsModal(item)} className="p-1 rounded text-slate-500 hover:text-[#0364B8]">
+                                    <History className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
                               )}
+                              <button type="button" aria-label={`Move ${item.name}`} onClick={() => { setMoveTargets([item.id]); setMoveDestId(item.parent_id || ''); }} className="p-1 rounded text-slate-500 hover:text-[#0364B8]">
+                                <FolderInput className="w-3.5 h-3.5" />
+                              </button>
                               <button type="button" aria-label={`Inspect ${item.name}`} onClick={() => setInspectorItem(item)} className="p-1 rounded text-slate-500 hover:text-[#0364B8]">
                                 <Info className="w-3.5 h-3.5" />
                               </button>
-                              <button type="button" aria-label={`Share ${item.name}`} onClick={() => setShareTarget(item)} className="p-1 rounded text-slate-500 hover:text-[#0364B8]">
+                              <button type="button" aria-label={`Share ${item.name}`} onClick={() => openShareModal(item)} className="p-1 rounded text-slate-500 hover:text-[#0364B8]">
                                 <Share2 className="w-3.5 h-3.5" />
                               </button>
                               <button type="button" aria-label={`Copy ${item.name}`} onClick={() => handleCopy(item.id)} className="p-1 rounded text-slate-500 hover:text-[#0364B8]">
@@ -494,7 +720,7 @@ export function SoulDrive() {
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-slate-400">Access</dt>
-              <dd className="capitalize font-medium">{inspectorItem.share_permission === 'view' ? 'Public View Link' : 'Private'}</dd>
+              <dd className="capitalize font-medium">{inspectorItem.share_permission}</dd>
             </div>
             <div className="flex justify-between gap-2">
               <dt className="text-slate-400">Modified</dt>
@@ -503,15 +729,87 @@ export function SoulDrive() {
           </dl>
           <div className="pt-2 space-y-1.5">
             {inspectorItem.item_type === 'file' && (
-              <button type="button" onClick={() => openPreview(inspectorItem)} className="w-full py-1.5 rounded bg-[#0364B8] text-white font-medium">
-                Preview File
-              </button>
+              <>
+                <button type="button" onClick={() => openPreview(inspectorItem)} className="w-full py-1.5 rounded bg-[#0364B8] text-white font-medium">
+                  Preview File
+                </button>
+                <button type="button" onClick={() => openVersionsModal(inspectorItem)} className="w-full py-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium">
+                  Version History
+                </button>
+              </>
             )}
-            <button type="button" onClick={() => setShareTarget(inspectorItem)} className="w-full py-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium">
+            <button type="button" onClick={() => openShareModal(inspectorItem)} className="w-full py-1.5 rounded border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium">
               Manage Sharing
             </button>
           </div>
         </aside>
+      )}
+
+      {/* Move to Folder Modal */}
+      {moveTargets.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55">
+          <form onSubmit={submitMove} className="w-full max-w-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#161A24] p-5 space-y-3 shadow-2xl text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-sm">Move {moveTargets.length} item(s)</h3>
+              <button type="button" onClick={() => setMoveTargets([])}><X className="w-4 h-4" /></button>
+            </div>
+            <select value={moveDestId} onChange={(e) => setMoveDestId(e.target.value)} className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]">
+              <option value="">My Files (Root)</option>
+              {folders.filter((f) => !moveTargets.includes(f.id)).map((f) => (
+                <option key={f.id} value={f.id}>{f.name}</option>
+              ))}
+            </select>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setMoveTargets([])} className="px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700">Cancel</button>
+              <button type="submit" className="px-4 py-1.5 rounded bg-[#0364B8] text-white font-medium">Move Here</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Version History Modal */}
+      {versionsTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#161A24] p-5 space-y-3 shadow-2xl text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display font-bold text-sm truncate">Versions — {versionsTarget.name}</h3>
+              <button type="button" onClick={() => setVersionsTarget(null)}><X className="w-4 h-4" /></button>
+            </div>
+            <div>
+              <button
+                type="button"
+                onClick={() => versionUploadRef.current?.click()}
+                className="w-full py-2 rounded-lg bg-[#0364B8] text-white font-medium flex items-center justify-center gap-1.5"
+              >
+                <Upload className="w-3.5 h-3.5" /> Upload New Version
+              </button>
+              <input ref={versionUploadRef} type="file" className="hidden" onChange={(e) => handleUploadNewVersion(e.target.files)} />
+            </div>
+            <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border rounded-lg border-slate-200 dark:border-slate-800">
+              {versions.length === 0 ? (
+                <div className="p-4 text-center text-slate-400">No saved revisions yet.</div>
+              ) : (
+                versions.map((v) => (
+                  <div key={v.id} className="px-3 py-2.5 flex items-center justify-between">
+                    <div>
+                      <div className="font-semibold">Version v{v.version_number}</div>
+                      <div className="text-[11px] text-slate-400 tabular-nums">
+                        {formatBytes(v.size_bytes)} · {new Date(v.created_at).toLocaleString()}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRestoreVersion(v.id)}
+                      className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium"
+                    >
+                      Restore
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Inline Rename Modal */}
@@ -546,25 +844,42 @@ export function SoulDrive() {
               <h3 className="font-display font-bold text-sm truncate">Share "{shareTarget.name}"</h3>
               <button type="button" onClick={() => setShareTarget(null)} aria-label="Close share dialog"><X className="w-4 h-4" /></button>
             </div>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => handleSetSharePermission(shareTarget, 'private')}
-                className={`flex-1 py-2 rounded-lg border font-medium ${shareTarget.share_permission !== 'view' ? 'bg-[#EFF6FC] border-[#0364B8] text-[#0364B8] dark:bg-blue-950/40 dark:text-blue-300' : 'border-slate-200 dark:border-slate-700'}`}
-              >
-                Private (Owner Only)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSetSharePermission(shareTarget, 'view')}
-                className={`flex-1 py-2 rounded-lg border font-medium ${shareTarget.share_permission === 'view' ? 'bg-[#EFF6FC] border-[#0364B8] text-[#0364B8] dark:bg-blue-950/40 dark:text-blue-300' : 'border-slate-200 dark:border-slate-700'}`}
-              >
-                Public View Link
-              </button>
+            <div className="space-y-2">
+              <label className="block">
+                <span className="text-slate-500">Share with collaborator emails (optional, comma-separated)</span>
+                <input
+                  type="text"
+                  value={shareEmailsInput}
+                  onChange={(e) => setShareEmailsInput(e.target.value)}
+                  placeholder="teammate@company.com"
+                  className="w-full mt-1 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]"
+                />
+              </label>
+              <label className="block">
+                <span className="text-slate-500">Link expiration (optional)</span>
+                <input
+                  type="datetime-local"
+                  value={shareExpires}
+                  onChange={(e) => setShareExpires(e.target.value)}
+                  className="w-full mt-1 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1017]"
+                />
+              </label>
             </div>
-            {shareTarget.share_permission === 'view' && shareTarget.share_token && (
+            <div className="grid grid-cols-3 gap-2">
+              {(['private', 'view', 'edit'] as const).map((perm) => (
+                <button
+                  key={perm}
+                  type="button"
+                  onClick={() => handleUpdateShare(shareTarget, perm)}
+                  className={`py-2 rounded-lg border font-medium capitalize ${shareTarget.share_permission === perm ? 'bg-[#EFF6FC] border-[#0364B8] text-[#0364B8] dark:bg-blue-950/40 dark:text-blue-300' : 'border-slate-200 dark:border-slate-700'}`}
+                >
+                  {perm === 'private' ? 'Private' : perm === 'view' ? 'Public View' : 'Public Edit'}
+                </button>
+              ))}
+            </div>
+            {shareTarget.share_permission !== 'private' && shareTarget.share_token && (
               <div className="space-y-2">
-                <div className="text-slate-500">Read-only public endpoint:</div>
+                <div className="text-slate-500">Shared endpoint:</div>
                 <div className="flex gap-1.5">
                   <input
                     type="text"
